@@ -1,0 +1,104 @@
+# ==============================================================================
+# Environment & Secrets (NEVER commit credentials or API keys)
+# ==============================================================================
+.env
+.env.*
+!.env.example
+!.env.*.example
+auth.json
+*.pem
+*.key
+*.crt
+*.p12
+
+# ==============================================================================
+# Dependencies
+# ==============================================================================
+node_modules/
+vendor/
+
+# ==============================================================================
+# Frontend — Nuxt 4 / Vue 3 / TypeScript / PWA
+# ==============================================================================
+.nuxt/
+.output/
+.nitro/
+.data/
+.cache/
+dist/
+coverage/
+*.tsbuildinfo
+
+# PWA / Service Worker generated build artifacts (adjust if custom sw.js is tracked)
+frontend/public/sw.js
+frontend/public/workbox-*.js
+
+# ==============================================================================
+# Backend — Laravel 13 / PHP
+# ==============================================================================
+/backend/public/build/
+/backend/public/hot
+/backend/public/storage
+/backend/storage/*.key
+/backend/storage/pail/
+/backend/storage/logs/*.log
+/backend/storage/framework/cache/data/*
+!/backend/storage/framework/cache/data/.gitignore
+/backend/storage/framework/sessions/*
+!/backend/storage/framework/sessions/.gitignore
+/backend/storage/framework/testing/*
+!/backend/storage/framework/testing/.gitignore
+/backend/storage/framework/views/*
+!/backend/storage/framework/views/.gitignore
+.phpunit.result.cache
+.phpunit.cache/
+.phpactor.json
+Homestead.json
+Homestead.yaml
+
+# Local Databases
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.db
+
+# ==============================================================================
+# Logs, Temp & Local Backups
+# ==============================================================================
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.tmp
+*.temp
+*.bak
+*.backup
+backend_backup_*/
+
+# ==============================================================================
+# Editors & IDEs
+# ==============================================================================
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+.fleet/
+.nova/
+.zed/
+*.swp
+*.swo
+*~
+
+# ==============================================================================
+# Operating System Files
+# ==============================================================================
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
