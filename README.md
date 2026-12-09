@@ -2,11 +2,12 @@
 
 **Accessible Volcanic Report Interpreter** — *Accessible information. Better understanding. Inclusive disaster resilience.*
 
-[![Platform](https://img.shields.io/badge/Platform-Progressive%20Web%20App-0F766E)](#arsitektur-sistem)
-[![Frontend](https://img.shields.io/badge/Frontend-Nuxt%204%20%7C%20Vue%203-00DC82)](#teknologi-yang-digunakan)
-[![Backend](https://img.shields.io/badge/Backend-Laravel%2013%20%7C%20PHP%208.3%2B-FF2D20)](#teknologi-yang-digunakan)
-[![Event](https://img.shields.io/badge/Hackathon-MAGMA%20API%202026-1D4ED8)](#latar-belakang)
-[![Status](https://img.shields.io/badge/Status-Prototype%20%2F%20MVP%20Development-F59E0B)](#status-pengembangan--roadmap)
+[![Platform](https://img.shields.io/badge/Platform-Progressive%20Web%20App-0F766E)](#5-arsitektur-sistem)
+[![Frontend](https://img.shields.io/badge/Frontend-Nuxt%204%20%7C%20Vue%203-00DC82)](#7-teknologi-yang-digunakan)
+[![Backend](https://img.shields.io/badge/Backend-Laravel%2013%20%7C%20PHP%208.3%2B-FF2D20)](#7-teknologi-yang-digunakan)
+[![Infra](https://img.shields.io/badge/Infra-Docker%20%7C%20Redis%207-2496ED)](#7-teknologi-yang-digunakan)
+[![Event](https://img.shields.io/badge/Hackathon-MAGMA%20API%202026-1D4ED8)](#1-latar-belakang--permasalahan)
+[![Status](https://img.shields.io/badge/Status-Prototype%20%2F%20MVP%20Development-F59E0B)](#11-status-pengembangan--roadmap)
 
 **Inclusive Merapi Assistant** adalah aplikasi web progresif (PWA) yang membantu penyandang disabilitas **Tuli** dan **netra** mengakses, memahami, dan memverifikasi informasi aktivitas Gunung Merapi yang bersumber dari data resmi **MAGMA Indonesia (PVMBG — Badan Geologi, Kementerian ESDM)**.
 
@@ -160,17 +161,24 @@ Hackathon-Kementrian-ESDM/
 │   ├── config/             # Konfigurasi aplikasi & layanan pihak ketiga
 │   ├── database/           # Migrasi, seeder, dan default SQLite
 │   ├── routes/             # Definisi routing backend
+│   ├── .dockerignore       # Pengecualian file saat build Docker backend
 │   ├── .env.example        # Template konfigurasi environment backend
-│   └── composer.json       # Dependensi & skrip otomasi Laravel
+│   ├── composer.json       # Dependensi PHP/Laravel (termasuk predis/predis)
+│   └── Dockerfile          # Image container backend PHP 8.3 CLI + SQLite
 ├── frontend/               # Aplikasi klien PWA berbasis Nuxt 4 + Vue 3 + TypeScript
 │   ├── app/                # Entrypoint aplikasi Nuxt (app.vue)
 │   ├── public/             # Aset statis publik
+│   ├── .dockerignore       # Pengecualian file saat build Docker frontend
+│   ├── Dockerfile          # Multi-stage build container Nuxt 4 (Node 22 Alpine)
 │   ├── nuxt.config.ts      # Konfigurasi Nuxt 4
 │   ├── tsconfig.json       # Konfigurasi TypeScript
 │   └── package.json        # Dependensi & skrip build/dev frontend
-├── docs/                   # Dokumentasi rancangan produk
-│   ├── prd.md              # Product Requirements Document (Revisi 1.1)
-│   └── flowchart.jpeg      # Diagram alur sistem online/offline
+├── docs/                   # Dokumentasi rancangan produk & ketentuan lomba
+│   ├── prd.md              # Product Requirements Document (Revisi 1.2)
+│   ├── flowchart.jpeg      # Diagram alur sistem online/offline
+│   ├── ERD.png             # Diagram skema basis data
+│   └── Peraturan_MAGMA_API_Hack_2026.pdf
+├── docker-compose.yml      # Orkestrasi service Redis, Backend, dan Frontend
 └── README.md               # Dokumentasi utama proyek
 ```
 
@@ -185,6 +193,8 @@ Hackathon-Kementrian-ESDM/
 | **Frontend Framework** | Nuxt `^4.7.1`, Vue `^3.5.46`, Vue Router `^5.5.3` | [`frontend/package.json`](./frontend/package.json) |
 | **Bahasa Frontend** | TypeScript | [`frontend/tsconfig.json`](./frontend/tsconfig.json) |
 | **Backend Framework** | Laravel Framework `^13.0` (PHP `^8.3`) | [`backend/composer.json`](./backend/composer.json) |
+| **Cache & Redis Client** | `predis/predis` (`v3.8.0`) + Redis `7-alpine` (via Docker) | [`backend/composer.json`](./backend/composer.json), [`docker-compose.yml`](./docker-compose.yml) |
+| **Containerization** | Docker & Docker Compose (`backend`, `frontend`, `redis`) | [`docker-compose.yml`](./docker-compose.yml) |
 | **Database Default** | SQLite (konfigurasi default `.env.example`) | [`backend/.env.example`](./backend/.env.example) |
 | **Code Quality & Testing** | Laravel Pint `^1.27`, PHPUnit `^12.5.12`, Laravel Pail `^1.2.5` | [`backend/composer.json`](./backend/composer.json) |
 
@@ -206,18 +216,37 @@ Hackathon-Kementrian-ESDM/
 
 Pastikan perangkat pengembangan telah terpasang:
 
-- **PHP** `>= 8.3` dan **Composer**
-- **Node.js** (LTS yang direkomendasikan Nuxt 4) dan **npm**
-- **Git**
+- **Cara Lokal (Native):** PHP `>= 8.3`, Composer, Node.js (LTS yang direkomendasikan Nuxt 4), npm, Git, serta Redis server (opsional jika mengaktifkan `CACHE_STORE=redis` secara lokal)
+- **Atau via Container:** Docker & Docker Compose v2
 
 ### 1. Clone Repository
 
 ```bash
-git clone https://github.com/USERNAME/inclusive-merapi-assistant.git
-cd inclusive-merapi-assistant
+git clone https://github.com/faiz-jihad/Hackathon-Kementrian-ESDM.git
+cd Hackathon-Kementrian-ESDM
 ```
 
-### 2. Menjalankan Backend (`backend/`)
+### 2. Menjalankan dengan Docker Compose (Direkomendasikan untuk Environment Konsisten)
+
+Menjalankan seluruh layanan (**Redis 7**, **Backend Laravel 13**, dan **Frontend Nuxt 4**) sekaligus dalam container:
+
+```bash
+docker compose up -d --build
+```
+
+Layanan yang aktif:
+- **Frontend (Nuxt 4):** `http://localhost:3000`
+- **Backend (Laravel 13 API):** `http://localhost:8000`
+- **Redis (`merapi-redis`):** `localhost:6379` (dipakai otomatis oleh backend dengan `REDIS_CLIENT=predis`)
+
+Untuk melihat log atau menghentikan container:
+
+```bash
+docker compose logs -f
+docker compose down
+```
+
+### 3. Menjalankan Backend Secara Lokal (`backend/`)
 
 Masuk ke direktori `backend`, lalu jalankan skrip `setup` bawaan atau langkah manual:
 
@@ -248,7 +277,7 @@ Untuk menjalankan suite pengujian backend:
 composer run test
 ```
 
-### 3. Menjalankan Frontend (`frontend/`)
+### 4. Menjalankan Frontend Secara Lokal (`frontend/`)
 
 Pada terminal terpisah, masuk ke direktori `frontend`:
 
@@ -268,15 +297,24 @@ npm run generate  # Generate output statis
 npm run preview   # Pratinjau hasil build
 ```
 
-### 4. Konfigurasi Environment
+### 5. Konfigurasi Environment
 
-Template environment tersedia pada [`backend/.env.example`](./backend/.env.example). Ketika integrasi MAGMA API dan AI Interpreter diaktifkan di backend, tambahkan kredensial hanya pada `backend/.env` (jangan pernah di frontend atau commit ke repository):
+Template environment tersedia pada [`backend/.env.example`](./backend/.env.example) (dengan `REDIS_CLIENT=predis` sudah disiapkan). Ketika integrasi MAGMA API dan AI Interpreter diaktifkan di backend, tambahkan kredensial hanya pada `backend/.env` (jangan pernah di frontend atau commit ke repository):
 
 ```env
 APP_NAME="Inclusive Merapi Assistant"
 APP_ENV=local
 APP_DEBUG=true
 APP_URL=http://localhost:8000
+
+# Konfigurasi Cache / Redis (opsional lokal, otomatis aktif pada Docker Compose)
+CACHE_STORE=redis
+QUEUE_CONNECTION=redis
+SESSION_DRIVER=redis
+REDIS_CLIENT=predis
+REDIS_HOST=127.0.0.1
+REDIS_PASSWORD=null
+REDIS_PORT=6379
 
 # Konfigurasi Integrasi MAGMA Indonesia (Backend Only)
 MAGMA_API_BASE_URL=

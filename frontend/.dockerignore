@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+!.env.example
+node_modules/
+.nuxt/
+.output/
+.nitro/
+.data/
+.cache/
+dist/
+coverage/
+*.log
+
