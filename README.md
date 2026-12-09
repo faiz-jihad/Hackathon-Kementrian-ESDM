@@ -367,6 +367,3 @@ Setiap keluaran AI harus melewati lima pemeriksaan otomatis sebelum ditampilkan.
 - Lisensi setiap paket dan pustaka pihak ketiga mengikuti lisensi masing-masing dependensi yang tercatat pada [`backend/composer.json`](./backend/composer.json) dan [`frontend/package.json`](./frontend/package.json).
 - Seluruh komponen *runtime* diarahkan menggunakan perangkat lunak *open-source* dengan lisensi yang jelas (atau dengan persetujuan tertulis panitia sesuai ketentuan kompetisi).
 - Sesuai **Peraturan MAGMA API Hackathon 2026**, hak ekonomi atas karya yang dikompetisikan dialihkan kepada **PVMBG** sehingga struktur kode, dokumentasi, dan konfigurasi disiapkan secara modular agar mudah dipelihara dan dikembangkan lebih lanjut.
-#   H a c k a t h o n - K e m e n t r i a n - E S D M  
- #   H a c k a t h o n - K e m e n t r i a n - E S D M  
- 
