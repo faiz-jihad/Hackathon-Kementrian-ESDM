@@ -8,11 +8,14 @@ Progressive Web App delivering official Mount Merapi volcanic activity reports f
 
 - **Installed stack**: Nuxt `^4.7.1`, Vue `^3.5.46`, Vue Router `^5.5.3`, TypeScript (`tsconfig.json`), `npm` (`package-lock.json`), Bootstrap `~5.3.9`, Bootstrap Icons `^1.13.2`, Atkinson Hyperlegible Next (`@fontsource-variable/atkinson-hyperlegible-next` `^5.3.1`).
 - **Existing files**:
-  - `nuxt.config.ts` — Nuxt config and ordered global CSS imports.
+  - `nuxt.config.ts` — Nuxt config, server-only `runtimeConfig` placeholders for MAGMA API, and ordered global CSS imports.
   - `app/app.vue` — application entry point.
   - `app/assets/css/main.css` — Bootstrap CSS variable overrides (`'Atkinson Hyperlegible Next Variable'`, `1rem` base size, `1.6` line height).
   - `app/plugins/bootstrap.client.ts` — client-only `bootstrap.bundle.min.js` loader.
   - `public/` — static assets (`favicon.ico`, `robots.txt`).
+  - `.env.example` — placeholder environment variables for server-side MAGMA API access.
+  - `scripts/fetch-magma-token.mjs` — CLI helper to log in to MAGMA Open API v2 and persist the reusable Bearer token into `.env`.
+  - `tests/fetch-magma-token.test.mjs` — `node:test` unit and integration tests for `scripts/fetch-magma-token.mjs`.
 - **Planned integrations *(not yet implemented)***: Web App Manifest + Service Worker, IndexedDB, Web Speech API (`id-ID`), MAGMA Indonesia API, Gemini AI API.
 - **Planned directories *(not yet scaffolded)***:
   - `server/api/` — internal proxy routes for external APIs.
@@ -24,6 +27,10 @@ Progressive Web App delivering official Mount Merapi volcanic activity reports f
 
 - **Server-only proxy**: Clients call `server/api/` exclusively; never call external APIs directly from the browser.
 - **Upstream timeouts**: Max 8s for MAGMA API; max 10s for Gemini AI API.
+- **MAGMA Open API v2** ([API documentation](https://documenter.getpostman.com/view/8106830/2sBY4Mu1rW)):
+  - *Auth & credentials*: Login and all `/api/v2/**` calls must run server-side using `Authorization: Bearer <token>` obtained from `POST https://vsi.esdm.go.id/data/api/login/stakeholder?app_id=...&secret_key=...`. Store `app_id`, `secret_key`, and the reusable Bearer token in environment variables only (never in source code, public repos, or client bundles).
+  - *Token reuse & login limit*: Tokens remain valid until the end of `expired_at` (`00:00 UTC` / `07:00 WIB` the next day). Successful logins are limited to 1 request/hour per `app_id` (failed attempts: 10/hour -> `429` with `Retry-After`); persist and reuse the token rather than logging in per request.
+  - *Rate limits & caching*: `/api/v2/**` is limited to 60 requests/minute and 5,000 requests/day per `app_id` (resets `00:00 UTC` / `07:00 WIB`); honor `429` + `Retry-After` without tight retry loops. Cache responses server-side and never poll at intervals shorter than 3 seconds.
 - **Field isolation**:
   - *Locked official fields (bypass AI, render verbatim)*: volcano name (`Gunung Merapi`), activity level/status, official hazard potential, official PVMBG recommendations, source (`MAGMA Indonesia — PVMBG`), and report timestamp (WIB).
   - *AI input*: descriptive technical narration only (visual observations, seismic summary, volcanology terms).
@@ -49,7 +56,7 @@ Progressive Web App delivering official Mount Merapi volcanic activity reports f
 
 ## Development, Verification & Git Conventions
 
-- **Commands (`npm`)**: `npm install` (runs `postinstall`: `nuxt prepare`), `npm run dev`, `npm run build`, `npm run preview`, `npm run generate`.
-- **Quality gates**: Typecheck, lint/format, and automated tests are not yet configured (`TBD`).
-- **Environment *(planned)***: Keep MAGMA and Gemini server credentials in gitignored `.env` and document keys in `.env.example` (`TBD`).
+- **Commands (`npm`)**: `npm install` (runs `postinstall`: `nuxt prepare`), `npm run dev`, `npm run build`, `npm run preview`, `npm run generate`, `npm run magma:gettoken`, `npm test`.
+- **Quality gates**: `npm test` (`node --test`) covers `scripts/fetch-magma-token.mjs`; typecheck and lint/format are not yet configured (`TBD`).
+- **Environment**: Keep MAGMA (`NUXT_MAGMA_API_BASE_URL`, `MAGMA_APP_ID`, `MAGMA_SECRET_KEY`, `NUXT_MAGMA_API_TOKEN`, `NUXT_MAGMA_API_TOKEN_EXPIRES_AT`) and Gemini (`TBD`) server credentials in gitignored `.env`; document placeholder keys in `.env.example`.
 - **Commit messages**: Follow [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) (`<type>[optional scope][!]: <description>`, imperative lowercase summary, no trailing period).
