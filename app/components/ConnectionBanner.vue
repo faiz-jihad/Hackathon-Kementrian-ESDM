@@ -3,6 +3,8 @@ import type { MerapiReportBundle } from '../../shared/types/merapi'
 
 const props = defineProps<{
   bundle: MerapiReportBundle
+  isOnline: boolean
+  isRefreshing: boolean
   liveAnnouncement: string
   lastErrorNotice: string | null
 }>()
@@ -18,6 +20,15 @@ const bannerConfig = computed(() => {
   }
 
   if (props.bundle.origin === 'offline-cache') {
+    if (props.isOnline && props.isRefreshing) {
+      return {
+        variant: 'alert-info border-info',
+        icon: 'bi-arrow-repeat',
+        title: 'Menampilkan Data Tersimpan — Memeriksa Pembaruan Terbaru...',
+        detail: `Data laporan tersimpan: ${props.bundle.official.reportTimeWib}`
+      }
+    }
+
     return {
       variant: 'alert-warning border-warning',
       icon: 'bi-hdd-fill',

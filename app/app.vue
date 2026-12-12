@@ -92,6 +92,8 @@ onMounted(() => {
       <main id="main-content" class="container app-shell pt-3 flex-grow-1" tabindex="-1">
         <ConnectionBanner
           :bundle="bundle"
+          :is-online="isOnline"
+          :is-refreshing="isRefreshing"
           :live-announcement="liveAnnouncement"
           :last-error-notice="lastErrorNotice"
         />

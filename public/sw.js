@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'merapi-shell-v1'
-const ASSET_CACHE = 'merapi-assets-v1'
+const SHELL_CACHE = 'merapi-shell-v2'
+const ASSET_CACHE = 'merapi-assets-v2'
 const PRECACHE_URLS = [
   '/',
   '/manifest.webmanifest',
@@ -8,6 +8,29 @@ const PRECACHE_URLS = [
   '/icons/icon-512.png',
   '/icons/icon-maskable-512.png'
 ]
+
+function isDevModulePath(pathname) {
+  return (
+    pathname.startsWith('/@vite/') ||
+    pathname.startsWith('/@fs/') ||
+    pathname.startsWith('/@id/') ||
+    pathname.startsWith('/__nuxt') ||
+    pathname.startsWith('/_nuxt/@') ||
+    pathname.startsWith('/_nuxt/assets/') ||
+    pathname.includes('node_modules/.vite')
+  )
+}
+
+function isCacheCompatibleWithRequest(request, response) {
+  if (!response || !response.ok) {
+    return false
+  }
+  const contentType = (response.headers.get('content-type') || '').toLowerCase()
+  if (request.destination === 'script' && contentType.includes('text/css')) {
+    return false
+  }
+  return true
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -36,7 +59,8 @@ self.addEventListener('message', (event) => {
     (rawUrl) =>
       typeof rawUrl === 'string' &&
       rawUrl.startsWith('/') &&
-      !rawUrl.startsWith('/api/')
+      !rawUrl.startsWith('/api/') &&
+      !isDevModulePath(rawUrl)
   )
 
   if (safeUrls.length === 0) {
@@ -76,9 +100,8 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Never serve cached /api/** responses from Service Worker; IndexedDB handles valid report pairs
-  // and expired WMS tiles must never appear as current data.
-  if (url.pathname.startsWith('/api/')) {
+  // Never intercept API routes or Vite dev server module URLs.
+  if (url.pathname.startsWith('/api/') || isDevModulePath(url.pathname)) {
     return
   }
 
@@ -100,24 +123,29 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
+  const isImmutableBuildAsset = url.pathname.startsWith('/_nuxt/')
   const isStaticAsset =
-    url.pathname.startsWith('/_nuxt/') ||
+    isImmutableBuildAsset ||
     url.pathname.startsWith('/icons/') ||
     url.pathname === '/manifest.webmanifest' ||
     url.pathname === '/favicon.ico' ||
     /\.(?:css|js|woff2?|png|svg|ico)$/i.test(url.pathname)
 
-  if (isStaticAsset) {
+  if (!isStaticAsset) {
+    return
+  }
+
+  if (isImmutableBuildAsset) {
     const networkRevalidate = caches.open(ASSET_CACHE).then(async (cache) => {
       const response = await fetch(request)
-      if (response.ok) {
+      if (isCacheCompatibleWithRequest(request, response)) {
         await cache.put(request, response.clone())
       }
       return response
     })
 
     const responsePromise = caches.match(request).then(async (cached) => {
-      if (cached) {
+      if (isCacheCompatibleWithRequest(request, cached)) {
         return cached
       }
       try {
@@ -129,5 +157,22 @@ self.addEventListener('fetch', (event) => {
 
     event.respondWith(responsePromise)
     event.waitUntil(networkRevalidate.catch(() => {}))
+    return
   }
+
+  // Non-immutable static assets (manifest, icons, favicon): network-first with cache fallback.
+  event.respondWith(
+    fetch(request)
+      .then((response) => {
+        if (response.ok) {
+          const copy = response.clone()
+          caches.open(ASSET_CACHE).then((cache) => cache.put(request, copy)).catch(() => {})
+        }
+        return response
+      })
+      .catch(async () => {
+        const cached = await caches.match(request)
+        return cached || new Response('Offline', { status: 503, statusText: 'Offline' })
+      })
+  )
 })

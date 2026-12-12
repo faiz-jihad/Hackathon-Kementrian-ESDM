@@ -5,6 +5,7 @@ const DB_VERSION = 1
 const STORE_NAME = 'reports'
 const LATEST_KEY = 'latest'
 const STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000
+const IDB_TIMEOUT_MS = 2000
 
 export interface CachedReportRecord {
   id: string
@@ -19,6 +20,22 @@ function openDatabase(): Promise<IDBDatabase> {
       reject(new Error('IndexedDB tidak tersedia.'))
       return
     }
+    let settled = false
+    const timer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true
+        reject(new Error('Batas waktu membuka IndexedDB terlampaui.'))
+      }
+    }, IDB_TIMEOUT_MS)
+
+    const finish = (fn: () => void) => {
+      if (!settled) {
+        settled = true
+        window.clearTimeout(timer)
+        fn()
+      }
+    }
+
     const request = window.indexedDB.open(DB_NAME, DB_VERSION)
     request.onupgradeneeded = () => {
       const db = request.result
@@ -26,8 +43,11 @@ function openDatabase(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME, { keyPath: 'id' })
       }
     }
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error ?? new Error('Gagal membuka IndexedDB.'))
+    request.onsuccess = () => finish(() => resolve(request.result))
+    request.onerror = () =>
+      finish(() => reject(request.error ?? new Error('Gagal membuka IndexedDB.')))
+    request.onblocked = () =>
+      finish(() => reject(new Error('Akses IndexedDB diblokir oleh tab lain.')))
   })
 }
 
@@ -90,10 +110,28 @@ export async function saveReportPair(
   try {
     db = await openDatabase()
     await new Promise<void>((resolve, reject) => {
+      let settled = false
+      const timer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true
+          reject(new Error('Batas waktu transaksi tulis IndexedDB terlampaui.'))
+        }
+      }, IDB_TIMEOUT_MS)
+
+      const finish = (fn: () => void) => {
+        if (!settled) {
+          settled = true
+          window.clearTimeout(timer)
+          fn()
+        }
+      }
+
       const tx = db!.transaction(STORE_NAME, 'readwrite')
-      tx.oncomplete = () => resolve()
-      tx.onerror = () => reject(tx.error ?? new Error('Gagal menyimpan cache IndexedDB.'))
-      tx.onabort = () => reject(tx.error ?? new Error('Transaksi IndexedDB dibatalkan.'))
+      tx.oncomplete = () => finish(resolve)
+      tx.onerror = () =>
+        finish(() => reject(tx.error ?? new Error('Gagal menyimpan cache IndexedDB.')))
+      tx.onabort = () =>
+        finish(() => reject(tx.error ?? new Error('Transaksi IndexedDB dibatalkan.')))
       tx.objectStore(STORE_NAME).put(record)
     })
     return true
@@ -112,12 +150,31 @@ export async function loadLatestReportPair(): Promise<{
   try {
     db = await openDatabase()
     const raw = await new Promise<unknown>((resolve, reject) => {
+      let settled = false
+      const timer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true
+          reject(new Error('Batas waktu baca IndexedDB terlampaui.'))
+        }
+      }, IDB_TIMEOUT_MS)
+
+      const finish = (fn: () => void) => {
+        if (!settled) {
+          settled = true
+          window.clearTimeout(timer)
+          fn()
+        }
+      }
+
       const tx = db!.transaction(STORE_NAME, 'readonly')
       const req = tx.objectStore(STORE_NAME).get(LATEST_KEY)
-      req.onsuccess = () => resolve(req.result ?? null)
-      req.onerror = () => reject(req.error ?? new Error('Gagal membaca cache IndexedDB.'))
-      tx.onerror = () => reject(tx.error ?? new Error('Gagal membaca transaksi IndexedDB.'))
-      tx.onabort = () => reject(tx.error ?? new Error('Transaksi baca IndexedDB dibatalkan.'))
+      req.onsuccess = () => finish(() => resolve(req.result ?? null))
+      req.onerror = () =>
+        finish(() => reject(req.error ?? new Error('Gagal membaca cache IndexedDB.')))
+      tx.onerror = () =>
+        finish(() => reject(tx.error ?? new Error('Gagal membaca transaksi IndexedDB.')))
+      tx.onabort = () =>
+        finish(() => reject(tx.error ?? new Error('Transaksi baca IndexedDB dibatalkan.')))
     })
 
     if (!isValidCachedRecord(raw)) {
