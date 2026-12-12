@@ -6,8 +6,7 @@ const {
   isHydrated,
   storageBlocked,
   hydrateMode,
-  selectMode,
-  toggleMode
+  selectMode
 } = useAccessibilityMode()
 
 const {
@@ -23,6 +22,7 @@ const {
 } = useMerapiReport()
 
 const blindViewRef = ref<{ stopTts: () => void } | null>(null)
+const isModePickerOpen = ref(false)
 
 const showStartupLoading = computed(
   () => !isHydrated.value || (mode.value !== null && !isInitialized.value)
@@ -34,27 +34,43 @@ const startupMessage = computed(() =>
     : 'Memuat laporan resmi Gunung Merapi...'
 )
 
-async function handleSelectMode(selected: AccessibilityMode): Promise<void> {
-  selectMode(selected)
-  liveAnnouncement.value =
-    selected === 'netra'
-      ? 'Mode Netra dipilih. Menampilkan laporan Gunung Merapi dengan kontrol audio manual.'
-      : 'Mode Tuli dipilih. Menampilkan laporan Gunung Merapi dalam poin ringkas dan ikon.'
-  await nextTick()
-  const mainEl = document.getElementById('main-content')
-  mainEl?.focus()
-}
-
-function handleToggleMode(): void {
+function stopActiveTts(): void {
   if (import.meta.client && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel()
   }
   blindViewRef.value?.stopTts()
-  const nextMode = toggleMode()
+}
+
+async function focusMainContent(): Promise<void> {
+  await nextTick()
+  document.getElementById('main-content')?.focus()
+}
+
+async function handleSelectMode(selected: AccessibilityMode): Promise<void> {
+  if (mode.value !== selected) {
+    stopActiveTts()
+    selectMode(selected)
+  }
+  isModePickerOpen.value = false
   liveAnnouncement.value =
-    nextMode === 'netra'
-      ? 'Tampilan beralih ke Mode Netra dengan struktur screen reader dan kontrol suara TTS.'
-      : 'Tampilan beralih ke Mode Tuli dengan teks ringkas dan ikon.'
+    selected === 'netra'
+      ? 'Mode Netra dipilih. Menampilkan laporan Gunung Merapi dengan kontrol audio manual.'
+      : 'Mode Tuli dipilih. Menampilkan laporan Gunung Merapi dalam poin ringkas dan ikon.'
+  await focusMainContent()
+}
+
+async function handleOpenModePicker(): Promise<void> {
+  stopActiveTts()
+  isModePickerOpen.value = true
+  await focusMainContent()
+}
+
+async function handleCloseModePicker(): Promise<void> {
+  if (mode.value === null) {
+    return
+  }
+  isModePickerOpen.value = false
+  await focusMainContent()
 }
 
 onMounted(() => {
@@ -64,19 +80,20 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="min-vh-100 d-flex flex-column">
+  <div :class="showStartupLoading ? 'overflow-hidden' : 'min-vh-100 d-flex flex-column'">
     <NuxtRouteAnnouncer />
 
     <StartupLoading
       v-if="showStartupLoading"
-      :mode="mode"
       :message="startupMessage"
     />
 
     <ModeOnboarding
-      v-else-if="mode === null"
+      v-else-if="mode === null || isModePickerOpen"
       :storage-blocked="storageBlocked"
+      :current-mode="mode"
       @select="handleSelectMode"
+      @cancel="handleCloseModePicker"
     />
 
     <template v-else>
@@ -85,7 +102,7 @@ onMounted(() => {
         :is-loading="isLoading"
         :is-refreshing="isRefreshing"
         :is-online="isOnline"
-        @toggle-mode="handleToggleMode"
+        @open-mode-picker="handleOpenModePicker"
         @refresh="refreshReport"
       />
 

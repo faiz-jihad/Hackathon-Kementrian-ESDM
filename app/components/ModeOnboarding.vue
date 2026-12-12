@@ -3,10 +3,12 @@ import type { AccessibilityMode } from '../../shared/types/merapi'
 
 defineProps<{
   storageBlocked: boolean
+  currentMode?: AccessibilityMode | null
 }>()
 
 const emit = defineEmits<{
   select: [mode: AccessibilityMode]
+  cancel: []
 }>()
 </script>
 
@@ -31,6 +33,17 @@ const emit = defineEmits<{
     </header>
 
     <main id="main-content" tabindex="-1">
+      <div v-if="currentMode" class="mb-3">
+        <button
+          type="button"
+          class="btn btn-outline-primary touch-target fw-semibold"
+          @click="emit('cancel')"
+        >
+          <i class="bi bi-arrow-left me-2" aria-hidden="true" />
+          <span>Kembali ke Laporan</span>
+        </button>
+      </div>
+
       <div
         v-if="storageBlocked"
         class="alert alert-warning border border-warning-subtle mb-4 text-dark"
@@ -54,6 +67,9 @@ const emit = defineEmits<{
               <div>
                 <h2 class="h4 fw-bold mb-1">
                   Mode Tuli (Teks Ringkas dan Ikon)
+                  <span v-if="currentMode === 'tuli'" class="badge text-bg-dark ms-2 align-middle">
+                    Aktif saat ini
+                  </span>
                 </h2>
                 <p id="desc-mode-tuli" class="mb-0 text-secondary">
                   Informasi disajikan dalam poin bahasa Indonesia sederhana dengan ikon pendukung,
@@ -84,6 +100,9 @@ const emit = defineEmits<{
               <div>
                 <h2 class="h4 fw-bold mb-1">
                   Mode Netra (Screen Reader dan Suara TTS)
+                  <span v-if="currentMode === 'netra'" class="badge text-bg-dark ms-2 align-middle">
+                    Aktif saat ini
+                  </span>
                 </h2>
                 <p id="desc-mode-netra" class="mb-0 text-secondary">
                   Informasi disusun dengan struktur heading berurutan untuk TalkBack atau VoiceOver
