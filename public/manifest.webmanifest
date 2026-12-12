@@ -1,0 +1,30 @@
+{
+  "name": "Inclusive Merapi Assistant",
+  "short_name": "Merapi Inklusif",
+  "description": "Aplikasi informasi aktivitas Gunung Merapi yang aksesibel bagi penyandang disabilitas Tuli, Netra, dan masyarakat umum.",
+  "lang": "id",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F8F3E7",
+  "theme_color": "#557B55",
+  "icons": [
+    {
+      "src": "/images/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/images/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon.ico",
+      "sizes": "48x48",
+      "type": "image/x-icon"
+    }
+  ]
+}
+

@@ -1,0 +1,14 @@
+HumanForge / MakeHuman Base 3D Humanoid Assets
+Source repository: https://github.com/abdulrehman043/humanforge (assets/human/)
+Upstream base mesh, rig, and system assets: MPFB2 / MakeHuman Community System Assets
+License: CC0 1.0 Universal (Public Domain Dedication)
+
+Included files in this directory:
+- body.glb (from assets/human/body.glb.gz — 52-bone Mixamo skeleton with full hand/finger bones)
+- suit.glb (from assets/human/proxies/clothes-female_casualsuit01.glb.gz — CC0 casual suit)
+- hair.glb (from assets/human/proxies/hair-bob02.glb.gz — CC0 hair mesh)
+- brows.glb (from assets/human/proxies/eyebrows-eyebrow001.glb.gz — CC0 eyebrows)
+- eyes.glb (from assets/human/proxies/eyes-high-poly.glb.gz — CC0 eyes)
+
+Note: Only the 3D humanoid model & attire are sourced here. No BISINDO sign-language animations are included in these files.
+
