@@ -19,17 +19,9 @@ const emit = defineEmits<{
     </a>
 
     <header class="mb-4 text-center">
-      <span class="badge text-bg-dark fs-6 px-3 py-2 mb-3">
-        <i class="bi bi-universal-access me-2" aria-hidden="true" />
-        Inclusive Merapi Assistant
-      </span>
-      <h1 class="h2 fw-bold mb-2">
+      <h1 class="h2 fw-bold mb-0">
         Pilih Mode Tampilan Informasi Gunung Merapi
       </h1>
-      <p class="mb-0 text-secondary">
-        Data resmi aktivitas Gunung Merapi dari MAGMA Indonesia (PVMBG) dalam penyajian yang
-        dapat diakses sesuai kebutuhan Anda.
-      </p>
     </header>
 
     <main id="main-content" tabindex="-1">
@@ -123,14 +115,5 @@ const emit = defineEmits<{
         </div>
       </section>
     </main>
-
-    <footer class="mt-4 pt-3 border-top text-center small text-secondary">
-      <p class="mb-1 fw-semibold text-dark">
-        Sumber data resmi: MAGMA Indonesia, PVMBG
-      </p>
-      <p class="mb-0">
-        Aplikasi ini bukan kanal peringatan resmi PVMBG.
-      </p>
-    </footer>
   </div>
 </template>
