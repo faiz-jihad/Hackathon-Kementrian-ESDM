@@ -41,11 +41,20 @@ export interface SimplifiedPoint {
 
 export type ExplanationSource = 'ai' | 'fallback-template' | 'simulation-template'
 
+export type GuidanceSource = 'ai' | 'official-fallback' | 'simulation-template'
+
+export interface SimplifiedGuidance {
+  source: GuidanceSource
+  notice: string | null
+  points: SimplifiedPoint[]
+}
+
 export interface SimplifiedExplanation {
   reportId: string
   source: ExplanationSource
   fallbackReason: string | null
   notice: string | null
+  guidance: SimplifiedGuidance
   points: SimplifiedPoint[]
   generatedAtIso: string
 }

@@ -106,6 +106,23 @@ export function isValidCachedRecord(record: unknown): record is CachedReportReco
   if (explanation.reportId !== official.reportId) {
     return false
   }
+  const guidance = explanation.guidance
+  if (!guidance || typeof guidance !== 'object') {
+    return false
+  }
+  if (
+    guidance.source !== 'ai' &&
+    guidance.source !== 'official-fallback' &&
+    guidance.source !== 'simulation-template'
+  ) {
+    return false
+  }
+  if (!Array.isArray(guidance.points)) {
+    return false
+  }
+  if (guidance.source !== 'official-fallback' && guidance.points.length === 0) {
+    return false
+  }
   if (!Array.isArray(explanation.points) || explanation.points.length === 0) {
     return false
   }

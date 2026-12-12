@@ -1,4 +1,4 @@
-import type { MerapiReportBundle } from '../../shared/types/merapi'
+import type { MerapiReportBundle, SimplifiedPoint } from '../../shared/types/merapi'
 
 export type TtsSpeed = 'normal' | 'slow'
 export type TtsStatus = 'idle' | 'playing' | 'paused'
@@ -6,18 +6,34 @@ export type TtsStatus = 'idle' | 'playing' | 'paused'
 const NO_ID_VOICE_MESSAGE =
   'Suara bahasa Indonesia tidak tersedia di perangkat ini. Pembacaan memakai suara bawaan perangkat.'
 
-export function buildMerapiNarrationText(bundle: MerapiReportBundle): string {
-  const { official, explanation } = bundle
-  const pointsNarration = explanation.points
+function formatPointsNarration(points: SimplifiedPoint[]): string {
+  return points
     .map((point, index) => `Poin ${index + 1}, ${point.label}. ${point.text}`)
     .join(' ')
+}
+
+export function buildMerapiNarrationText(bundle: MerapiReportBundle): string {
+  const { official, explanation } = bundle
+  const hasSimplifiedGuidance =
+    explanation.guidance.source !== 'official-fallback' &&
+    explanation.guidance.points.length > 0
+
+  const sectionTwoNarration = hasSimplifiedGuidance
+    ? [
+        `Bahaya dan langkah aman, ringkasan dari laporan resmi PVMBG: ${formatPointsNarration(explanation.guidance.points)}`
+      ]
+    : [
+        `Potensi bahaya resmi: ${official.hazardPotential}.`,
+        `Rekomendasi resmi PVMBG: ${official.recommendations}.`
+      ]
+
+  const observationNarration = formatPointsNarration(explanation.points)
 
   return [
     `${official.volcanoName}.`,
     `Status resmi saat ini: ${official.activityStatusLabel}.`,
-    `Potensi bahaya resmi: ${official.hazardPotential}.`,
-    `Rekomendasi resmi PVMBG: ${official.recommendations}.`,
-    `Penjelasan bahasa sederhana: ${pointsNarration}`,
+    ...sectionTwoNarration,
+    `Kondisi gunung hari ini: ${observationNarration}`,
     `Sumber data: ${official.sourceLabel}. Waktu laporan: ${official.reportTimeWib}.`,
     official.disclaimer
   ].join(' ')

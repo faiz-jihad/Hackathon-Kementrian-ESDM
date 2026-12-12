@@ -32,13 +32,14 @@ Progressive Web App delivering official Mount Merapi volcanic activity reports f
   - *Token reuse & login limit*: Tokens remain valid until the end of `expired_at` (`00:00 UTC` / `07:00 WIB` the next day). Successful logins are limited to 1 request/hour per `app_id` (failed attempts: 10/hour -> `429` with `Retry-After`); persist and reuse the token rather than logging in per request.
   - *Rate limits & caching*: `/api/v2/**` is limited to 60 requests/minute and 5,000 requests/day per `app_id` (resets `00:00 UTC` / `07:00 WIB`); honor `429` + `Retry-After` without tight retry loops. Cache responses server-side and never poll at intervals shorter than 3 seconds.
 - **Field isolation**:
-  - *Locked official fields (bypass AI, render verbatim)*: volcano name (`Gunung Merapi`), activity level/status, official hazard potential, official PVMBG recommendations, source (`MAGMA Indonesia — PVMBG`), and report timestamp (WIB).
-  - *AI input*: descriptive technical narration only (visual observations, seismic summary, volcanology terms).
+  - *Locked official fields (bypass AI, render verbatim)*: volcano name (`Gunung Merapi`), activity level/status, source (`MAGMA Indonesia — PVMBG`), and report timestamp (WIB). Verbatim PVMBG official hazard potential and recommendations are also preserved intact in the collapsible full official report panel and served directly as the Section 2 fallback.
+  - *AI input*: two separated inputs for two non-overlapping sections: (1) `guidance` (simplifies official hazard potential and PVMBG recommendations without altering distances, river names, or compass sectors) and (2) `observations` (simplifies visual, climatology, and seismic narration and volcanology terms without repeating status or recommendations).
 - **Guardrail & fallback**:
-  - Gemini must return structured JSON with at most 5 concise plain-Indonesian points (1–2 sentences each).
+  - AI must return structured JSON `{ "guidance": [...], "observations": [...] }` with 1–5 concise plain-Indonesian points per section (1–2 sentences each).
   - Reject responses with invalid JSON schema, empty/excess points, or claims that alter the activity level or contradict PVMBG recommendations.
-  - On AI failure, timeout, or rejection: never persist invalid output; serve intact official fields with a status-mapped static fallback template.
-  - Skip AI calls when the latest report ID/timestamp matches valid cached data, and never pair an older explanation with a newer official report.
+  - Enforce mandatory factual preservation on `guidance`: all official distance/radius numbers (`km`/`meter`), river names (`Sungai`/`Kali`), and compass directions/sectors must appear accurately without additions or omissions. If `observations` is valid but `guidance` fails structure or factual preservation checks, apply partial fallback (Section 2 renders verbatim official PVMBG text while Section 3 uses AI observations) and do not cache the partial result.
+  - On AI failure, timeout, or hard rejection: never persist invalid output; serve intact official fields (including verbatim hazard potential and recommendations in Section 2) with a status-mapped static observation template in Section 3.
+  - Skip AI calls when the latest report ID/timestamp matches valid cached data (only when both `source === 'ai'` and `guidance.source === 'ai'`), and never pair an older explanation with a newer official report.
 - **Cache integrity**: Incomplete or interrupted MAGMA syncs must not overwrite valid cached reports.
 
 ## Offline, UI & Accessibility Constraints
@@ -57,7 +58,7 @@ Progressive Web App delivering official Mount Merapi volcanic activity reports f
 ## Development, Verification & Git Conventions
 
 - **Commands (`npm`)**: `npm install` (runs `postinstall`: `nuxt prepare`), `npm run dev`, `npm run build`, `npm run preview`, `npm run generate`, `npm run magma:gettoken`, `npm test`.
-- **Quality gates**: `npm test` (`node --test`) covers `scripts/fetch-magma-token.mjs`; typecheck and lint/format are not yet configured (`TBD`).
+- **Quality gates**: `npm test` (`node --test`) covers MAGMA normalizer, AI guardrail/simplifier, report flow/TTS/cache validation, external logger, telemetry, WMS cache, and `scripts/fetch-magma-token.mjs`; typecheck and lint/format are not yet configured (`TBD`).
 - **IDE tooling (optional)**: When connected and available, you may use the JetBrains WebStorm MCP server (`webstorm` / `mcp__webstorm__*`) for IDE diagnostics, code inspection, symbol navigation, refactoring, and formatting; fall back to standard workspace/CLI tools if unavailable.
 - **Environment**: Keep MAGMA (`MAGMA_API_BASE_URL`, `MAGMA_APP_ID`, `MAGMA_SECRET_KEY`, `MAGMA_API_TOKEN`, `MAGMA_API_TOKEN_EXPIRES_AT`) and AI (`AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`) server credentials in gitignored `.env`; document placeholder keys in `.env.example`.
 - **Commit messages**: Follow [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) (`<type>[optional scope][!]: <description>`, imperative lowercase summary, no trailing period).

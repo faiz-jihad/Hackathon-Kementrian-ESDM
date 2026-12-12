@@ -86,7 +86,8 @@ export function useMerapiReport() {
     if (
       cachedRecord &&
       SERVER_REPORT_ID_PATTERN.test(cachedRecord.official.reportId) &&
-      cachedRecord.explanation.source === 'ai'
+      cachedRecord.explanation.source === 'ai' &&
+      cachedRecord.explanation.guidance.source === 'ai'
     ) {
       params.set('cachedReportId', cachedRecord.official.reportId)
     }

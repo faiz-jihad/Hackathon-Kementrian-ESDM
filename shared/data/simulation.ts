@@ -57,6 +57,27 @@ export const SIMULATION_MERAPI_BUNDLE: MerapiReportBundle = {
     fallbackReason: null,
     notice: null,
     generatedAtIso: '2026-12-12T06:00:00+07:00',
+    guidance: {
+      source: 'simulation-template',
+      notice: null,
+      points: [
+        {
+          icon: 'shield',
+          label: 'Jauhi sungai dan radius bahaya',
+          text: 'Hindari kegiatan di sektor selatan hingga barat daya sepanjang Sungai Boyong, Bedog, Krasak, dan Bebeng sejauh 5–7 km, serta sektor tenggara meliputi Sungai Woro dan Gendol sejauh 3–5 km. Lontaran batu pijar saat letusan juga dapat mencapai radius 3 km dari puncak.'
+        },
+        {
+          icon: 'activity',
+          label: 'Waspadai banjir lahar saat hujan',
+          text: 'Hujan di sekitar gunung dapat membawa material vulkanik menjadi aliran lahar dan awan panas guguran di alur sungai tersebut.'
+        },
+        {
+          icon: 'wind',
+          label: 'Lindungi diri dari abu vulkanik',
+          text: 'Siapkan masker serta pelindung mata untuk mengantisipasi gangguan abu vulkanik, dan terus pantau peninjauan resmi bila aktivitas gunung berubah.'
+        }
+      ]
+    },
     points: [
       {
         icon: 'volcano',
@@ -72,11 +93,6 @@ export const SIMULATION_MERAPI_BUNDLE: MerapiReportBundle = {
         icon: 'wind',
         label: 'Arah angin dan cuaca',
         text: 'Cuaca cerah hingga berawan dengan angin lemah bertiup ke arah barat sehingga potensi sebaran abu mengarah ke sisi barat.'
-      },
-      {
-        icon: 'shield',
-        label: 'Langkah aman warga',
-        text: 'Tetap menjauhi alur sungai dan zona bahaya resmi PVMBG, waspadai lahar saat hujan turun, dan siapkan masker untuk abu vulkanik.'
       }
     ]
   }

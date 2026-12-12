@@ -77,7 +77,10 @@ export default defineEventHandler(async (event): Promise<MerapiReportApiResponse
 
   recordTelemetryEvent({
     type: 'ai_outcome',
-    outcome: explanation.source === 'ai' ? 'success' : 'fallback'
+    outcome:
+      explanation.source === 'ai' && explanation.guidance.source === 'ai'
+        ? 'success'
+        : 'fallback'
   })
 
   return {

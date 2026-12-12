@@ -1,3 +1,4 @@
+import { EMPTY_OPTIONAL_TEXT } from '../../shared/constants/merapi.ts'
 import type {
   ActivityLevel,
   OfficialMerapiReport,
@@ -41,11 +42,55 @@ const CONTRADICTORY_CLAIMS: RegExp[] = [
   /\btidak\s+berbahaya\b/i
 ]
 
+const NON_RIVER_STOPWORDS = new Set([
+  'gunung',
+  'merapi',
+  'masyarakat',
+  'potensi',
+  'bahaya',
+  'sektor',
+  'radius',
+  'lontaran',
+  'daerah',
+  'jika',
+  'selatan',
+  'utara',
+  'timur',
+  'barat',
+  'tenggara',
+  'maksimal',
+  'minimal',
+  'sungai',
+  'kali',
+  'dan',
+  'serta',
+  'atau',
+  'yang',
+  'di',
+  'ke',
+  'dari',
+  'pada',
+  'dengan',
+  'sekitar',
+  'aliran',
+  'hulu',
+  'lembah',
+  'berhulu'
+])
+
+const COMPOUND_DIRECTIONS = ['barat daya', 'barat laut', 'timur laut'] as const
+const SINGLE_DIRECTIONS = ['tenggara', 'utara', 'selatan', 'timur', 'barat'] as const
+
 const HTML_TAG_PATTERN = /<[^>]+>/
 const CONTROL_CHAR_PATTERN = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/
 
 export type GuardrailValidationResult =
-  | { ok: true; points: SimplifiedPoint[] }
+  | {
+      ok: true
+      observationPoints: SimplifiedPoint[]
+      guidancePoints: SimplifiedPoint[] | null
+      guidanceRejectedReason: string | null
+    }
   | { ok: false; reason: string }
 
 function stripJsonCodeFences(rawText: string): string {
@@ -76,6 +121,250 @@ function containsConflictingLevel(combinedText: string, officialLevel: ActivityL
   return false
 }
 
+function parseDistanceMeters(rawNumber: string, unit: string): number | null {
+  const normalizedUnit = unit.toLowerCase()
+  const isKilometer = normalizedUnit === 'km' || normalizedUnit === 'kilometer'
+
+  let numericValue: number
+  if (!isKilometer && /^\d{1,3}(?:\.\d{3})+$/.test(rawNumber)) {
+    numericValue = Number(rawNumber.replace(/\./g, ''))
+  } else {
+    numericValue = Number(rawNumber.replace(',', '.'))
+  }
+
+  if (!Number.isFinite(numericValue) || numericValue <= 0) {
+    return null
+  }
+
+  const meters = Math.round(isKilometer ? numericValue * 1000 : numericValue)
+  return meters > 0 ? meters : null
+}
+
+export function extractCanonicalDistancesMeters(text: string): number[] {
+  const pattern =
+    /\b(\d+(?:[.,]\d+)?)\s*(?:(?:-|–|—|hingga|sampai|s\.?d\.?)\s*(\d+(?:[.,]\d+)?)\s*)?(km|kilometer|meter|m)\b/gi
+  const distances = new Set<number>()
+
+  for (const match of text.matchAll(pattern)) {
+    const unit = match[3]
+    if (!unit) {
+      continue
+    }
+    const first = match[1] ? parseDistanceMeters(match[1], unit) : null
+    if (first !== null) {
+      distances.add(first)
+    }
+    const second = match[2] ? parseDistanceMeters(match[2], unit) : null
+    if (second !== null) {
+      distances.add(second)
+    }
+  }
+
+  return [...distances].sort((a, b) => a - b)
+}
+
+export function extractRequiredRiverNames(text: string): string[] {
+  const clausePattern =
+    /\b(?:Sungai|Kali)\s+([A-Z][A-Za-z]+(?:(?:\s*,\s*(?:(?:dan|serta)\s+)?|\s+(?:dan|serta)\s+|\s*\/\s*)(?:(?:Sungai|Kali)\s+)?[A-Z][A-Za-z]+)*)/g
+  const rivers = new Set<string>()
+
+  for (const match of text.matchAll(clausePattern)) {
+    const clause = match[1]
+    if (!clause) {
+      continue
+    }
+    const chunks = clause.split(/(?:\s*,\s*(?:(?:dan|serta)\s+)?|\s+(?:dan|serta)\s+|\s*\/\s*)/)
+    for (const chunk of chunks) {
+      const cleaned = chunk.replace(/^(?:Sungai|Kali)\s+/i, '').trim().toLowerCase()
+      if (cleaned.length >= 2 && !NON_RIVER_STOPWORDS.has(cleaned)) {
+        rivers.add(cleaned)
+      }
+    }
+  }
+
+  return [...rivers].sort()
+}
+
+export function extractRequiredDirections(text: string): string[] {
+  let working = text.toLowerCase()
+  const found = new Set<string>()
+
+  for (const dir of COMPOUND_DIRECTIONS) {
+    const pattern = new RegExp(`\\b${dir.replace(/\s+/g, '\\s+')}\\b`, 'g')
+    if (pattern.test(working)) {
+      found.add(dir)
+      working = working.replace(pattern, ' ')
+    }
+  }
+
+  for (const dir of SINGLE_DIRECTIONS) {
+    const pattern = new RegExp(`\\b${dir}\\b`, 'g')
+    if (pattern.test(working)) {
+      found.add(dir)
+    }
+  }
+
+  return [...found].sort()
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function validateGuidanceFacts(
+  guidancePoints: SimplifiedPoint[],
+  official: OfficialMerapiReport
+): string | null {
+  const officialText = [
+    official.hazardPotential !== EMPTY_OPTIONAL_TEXT ? official.hazardPotential : '',
+    official.recommendations
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  const guidanceText = guidancePoints.map((point) => `${point.label} ${point.text}`).join(' ')
+
+  const requiredDistances = extractCanonicalDistancesMeters(officialText)
+  const actualDistances = extractCanonicalDistancesMeters(guidanceText)
+  const requiredDistanceSet = new Set(requiredDistances)
+  const actualDistanceSet = new Set(actualDistances)
+
+  for (const meters of requiredDistances) {
+    if (!actualDistanceSet.has(meters)) {
+      return 'Ringkasan AI menghilangkan angka jarak atau radius resmi PVMBG.'
+    }
+  }
+  for (const meters of actualDistances) {
+    if (!requiredDistanceSet.has(meters)) {
+      return 'Ringkasan AI mengubah atau menambahkan angka jarak yang tidak tercantum di laporan resmi PVMBG.'
+    }
+  }
+
+  for (const river of extractRequiredRiverNames(officialText)) {
+    const pattern = new RegExp(`\\b${escapeRegExp(river)}\\b`, 'i')
+    if (!pattern.test(guidanceText)) {
+      return 'Ringkasan AI menghilangkan nama sungai pada zona bahaya resmi PVMBG.'
+    }
+  }
+
+  for (const direction of extractRequiredDirections(officialText)) {
+    const pattern = new RegExp(`\\b${direction.replace(/\s+/g, '\\s+')}\\b`, 'i')
+    if (!pattern.test(guidanceText)) {
+      return 'Ringkasan AI menghilangkan arah sektor bahaya resmi PVMBG.'
+    }
+  }
+
+  return null
+}
+
+type PointListResult =
+  | { ok: true; points: SimplifiedPoint[] }
+  | { ok: false; safetyViolation: boolean; reason: string }
+
+function validatePointList(
+  rawList: unknown,
+  sectionLabel: string,
+  officialLevel: ActivityLevel,
+  maxTextLength: number
+): PointListResult {
+  if (!Array.isArray(rawList) || rawList.length === 0 || rawList.length > 5) {
+    return {
+      ok: false,
+      safetyViolation: false,
+      reason: `Jumlah poin ${sectionLabel} AI harus antara 1 sampai 5.`
+    }
+  }
+
+  const validatedPoints: SimplifiedPoint[] = []
+
+  for (const rawPoint of rawList) {
+    if (!rawPoint || typeof rawPoint !== 'object' || Array.isArray(rawPoint)) {
+      return {
+        ok: false,
+        safetyViolation: false,
+        reason: `Format item poin ${sectionLabel} AI tidak valid.`
+      }
+    }
+
+    const point = rawPoint as Record<string, unknown>
+    const icon = typeof point.icon === 'string' ? (point.icon.trim() as PointIcon) : 'info'
+    const normalizedIcon: PointIcon = ALLOWED_ICONS.has(icon) ? icon : 'info'
+
+    if (typeof point.label !== 'string' || typeof point.text !== 'string') {
+      return {
+        ok: false,
+        safetyViolation: false,
+        reason: `Field label atau text pada poin ${sectionLabel} AI tidak valid.`
+      }
+    }
+
+    const label = point.label.trim()
+    const text = point.text.trim()
+
+    if (!label || !text) {
+      return {
+        ok: false,
+        safetyViolation: false,
+        reason: `Label atau isi poin ${sectionLabel} AI tidak boleh kosong.`
+      }
+    }
+
+    if (
+      HTML_TAG_PATTERN.test(label) ||
+      HTML_TAG_PATTERN.test(text) ||
+      CONTROL_CHAR_PATTERN.test(label) ||
+      CONTROL_CHAR_PATTERN.test(text)
+    ) {
+      return {
+        ok: false,
+        safetyViolation: true,
+        reason: 'Keluaran AI mengandung tag HTML atau karakter kontrol tidak valid.'
+      }
+    }
+
+    const combined = `${label} ${text}`
+    if (containsConflictingLevel(combined, officialLevel)) {
+      return {
+        ok: false,
+        safetyViolation: true,
+        reason: 'Keluaran AI menyebut level aktivitas yang berbeda dari status resmi PVMBG.'
+      }
+    }
+
+    if (CONTRADICTORY_CLAIMS.some((pattern) => pattern.test(combined))) {
+      return {
+        ok: false,
+        safetyViolation: true,
+        reason: 'Keluaran AI mengandung klaim yang bertentangan dengan rekomendasi resmi PVMBG.'
+      }
+    }
+
+    if (label.length > 90 || text.length > maxTextLength) {
+      return {
+        ok: false,
+        safetyViolation: false,
+        reason: `Panjang kalimat poin ${sectionLabel} AI melebihi batas ringkas.`
+      }
+    }
+
+    if (countSentences(text) > 2) {
+      return {
+        ok: false,
+        safetyViolation: false,
+        reason: `Setiap poin ${sectionLabel} AI maksimal 2 kalimat ringkas.`
+      }
+    }
+
+    validatedPoints.push({
+      icon: normalizedIcon,
+      label,
+      text
+    })
+  }
+
+  return { ok: true, points: validatedPoints }
+}
+
 export function validateAiExplanation(
   rawText: string,
   official: OfficialMerapiReport
@@ -102,70 +391,38 @@ export function validateAiExplanation(
     }
   }
 
-  if (!Array.isArray(obj.points) || obj.points.length === 0 || obj.points.length > 5) {
-    return { ok: false, reason: 'Jumlah poin penjelasan AI harus antara 1 sampai 5.' }
+  const obsCheck = validatePointList(obj.observations, 'pengamatan', official.activityLevel, 300)
+  if (!obsCheck.ok) {
+    return { ok: false, reason: obsCheck.reason }
   }
 
-  const validatedPoints: SimplifiedPoint[] = []
-
-  for (const rawPoint of obj.points) {
-    if (!rawPoint || typeof rawPoint !== 'object' || Array.isArray(rawPoint)) {
-      return { ok: false, reason: 'Format item poin AI tidak valid.' }
+  const guidanceCheck = validatePointList(obj.guidance, 'panduan bahaya', official.activityLevel, 360)
+  if (!guidanceCheck.ok) {
+    if (guidanceCheck.safetyViolation) {
+      return { ok: false, reason: guidanceCheck.reason }
     }
-
-    const point = rawPoint as Record<string, unknown>
-    const icon = typeof point.icon === 'string' ? (point.icon.trim() as PointIcon) : 'info'
-    const normalizedIcon: PointIcon = ALLOWED_ICONS.has(icon) ? icon : 'info'
-
-    if (typeof point.label !== 'string' || typeof point.text !== 'string') {
-      return { ok: false, reason: 'Field label atau text pada poin AI tidak valid.' }
+    return {
+      ok: true,
+      observationPoints: obsCheck.points,
+      guidancePoints: null,
+      guidanceRejectedReason: guidanceCheck.reason
     }
-
-    const label = point.label.trim()
-    const text = point.text.trim()
-
-    if (!label || !text) {
-      return { ok: false, reason: 'Label atau isi poin AI tidak boleh kosong.' }
-    }
-
-    if (
-      HTML_TAG_PATTERN.test(label) ||
-      HTML_TAG_PATTERN.test(text) ||
-      CONTROL_CHAR_PATTERN.test(label) ||
-      CONTROL_CHAR_PATTERN.test(text)
-    ) {
-      return { ok: false, reason: 'Keluaran AI mengandung tag HTML atau karakter kontrol tidak valid.' }
-    }
-
-    if (label.length > 90 || text.length > 300) {
-      return { ok: false, reason: 'Panjang kalimat poin AI melebihi batas ringkas.' }
-    }
-
-    if (countSentences(text) > 2) {
-      return { ok: false, reason: 'Setiap poin AI maksimal 2 kalimat ringkas.' }
-    }
-
-    const combined = `${label} ${text}`
-    if (containsConflictingLevel(combined, official.activityLevel)) {
-      return {
-        ok: false,
-        reason: 'Keluaran AI menyebut level aktivitas yang berbeda dari status resmi PVMBG.'
-      }
-    }
-
-    if (CONTRADICTORY_CLAIMS.some((pattern) => pattern.test(combined))) {
-      return {
-        ok: false,
-        reason: 'Keluaran AI mengandung klaim yang bertentangan dengan rekomendasi resmi PVMBG.'
-      }
-    }
-
-    validatedPoints.push({
-      icon: normalizedIcon,
-      label,
-      text
-    })
   }
 
-  return { ok: true, points: validatedPoints }
+  const factError = validateGuidanceFacts(guidanceCheck.points, official)
+  if (factError) {
+    return {
+      ok: true,
+      observationPoints: obsCheck.points,
+      guidancePoints: null,
+      guidanceRejectedReason: factError
+    }
+  }
+
+  return {
+    ok: true,
+    observationPoints: obsCheck.points,
+    guidancePoints: guidanceCheck.points,
+    guidanceRejectedReason: null
+  }
 }
