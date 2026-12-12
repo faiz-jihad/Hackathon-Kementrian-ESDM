@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { EMPTY_OPTIONAL_TEXT } from '../shared/constants/merapi.ts'
 import { SIMULATION_MERAPI_BUNDLE } from '../shared/data/simulation.ts'
-import { isValidCachedRecord } from '../app/composables/useMerapiDb.ts'
+import {
+  isValidCachedRecord,
+  isValidCachedTtsAudioRecord
+} from '../app/composables/useMerapiDb.ts'
 import { buildMerapiNarrationText } from '../app/composables/useMerapiTts.ts'
 import { hasSimplifiedGuidancePoints } from '../app/composables/useOfficialReportPresentation.ts'
 
@@ -213,4 +216,24 @@ test('isValidCachedRecord validates guidance schema, item shapes, and rejects le
     }),
     false
   )
+})
+
+test('isValidCachedTtsAudioRecord validates neural voice, mimeType, non-empty ArrayBuffer, and required metadata', () => {
+  const validAudio = {
+    id: 'latest:id-ID-GadisNeural',
+    reportId: 'MER-SIM-202612120600',
+    voice: 'id-ID-GadisNeural',
+    textHash: '1a2b3c4d',
+    mimeType: 'audio/mpeg',
+    audioBuffer: new Uint8Array([1, 2, 3]).buffer,
+    cachedAtIso: '2026-12-12T06:00:00+07:00'
+  }
+  assert.equal(isValidCachedTtsAudioRecord(validAudio), true)
+
+  assert.equal(isValidCachedTtsAudioRecord(null), false)
+  assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, voice: 'en-US-AriaNeural' }), false)
+  assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, mimeType: 'audio/wav' }), false)
+  assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, audioBuffer: new ArrayBuffer(0) }), false)
+  assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, audioBuffer: [1, 2, 3] }), false)
+  assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, textHash: '' }), false)
 })

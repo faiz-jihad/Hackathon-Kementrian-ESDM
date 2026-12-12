@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { MerapiReportBundle } from '../../shared/types/merapi'
+import type { EdgeTtsVoiceId, MerapiReportBundle } from '../../shared/types/merapi'
 
 const props = defineProps<{
   bundle: MerapiReportBundle
@@ -15,7 +15,7 @@ const pauseResumeLabel = computed(() =>
 function handleVoiceChange(event: Event): void {
   const target = event.target as HTMLSelectElement | null
   if (target?.value) {
-    tts.setVoice(target.value, props.bundle)
+    tts.setEdgeVoice(target.value as EdgeTtsVoiceId, props.bundle)
   }
 }
 
@@ -66,18 +66,24 @@ defineExpose({
           <button
             type="button"
             class="btn btn-primary touch-target fw-semibold"
-            :disabled="!tts.isSupported.value"
+            :disabled="!tts.isSupported.value || tts.status.value === 'loading'"
+            :aria-busy="tts.status.value === 'loading'"
             aria-label="Putar ringkasan laporan"
             @click="tts.play(props.bundle)"
           >
-            <i class="bi bi-play-fill me-1" aria-hidden="true" />
-            <span>Putar Ringkasan</span>
+            <span
+              v-if="tts.status.value === 'loading'"
+              class="spinner-border spinner-border-sm me-2"
+              aria-hidden="true"
+            />
+            <i v-else class="bi bi-play-fill me-1" aria-hidden="true" />
+            <span>{{ tts.status.value === 'loading' ? 'Menyiapkan Audio...' : 'Putar Ringkasan' }}</span>
           </button>
 
           <button
             type="button"
             class="btn btn-outline-primary touch-target fw-semibold"
-            :disabled="!tts.isSupported.value || tts.status.value === 'idle'"
+            :disabled="!tts.isSupported.value || tts.status.value === 'idle' || tts.status.value === 'loading'"
             :aria-label="tts.status.value === 'paused' ? 'Lanjutkan pembacaan' : 'Jeda pembacaan'"
             @click="tts.togglePauseResume()"
           >
@@ -92,7 +98,7 @@ defineExpose({
           <button
             type="button"
             class="btn btn-outline-dark touch-target fw-semibold"
-            :disabled="!tts.isSupported.value"
+            :disabled="!tts.isSupported.value || tts.status.value === 'loading'"
             aria-label="Ulangi dari awal"
             @click="tts.replay(props.bundle)"
           >
@@ -130,7 +136,7 @@ defineExpose({
         </div>
 
         <div
-          v-if="tts.isSupported.value && tts.indonesianVoices.value.length > 1"
+          v-if="tts.isSupported.value"
           class="mt-3"
         >
           <label for="select-suara-tts" class="form-label fw-semibold mb-1">
@@ -140,25 +146,26 @@ defineExpose({
             id="select-suara-tts"
             class="form-select touch-target"
             aria-label="Pilih suara Bahasa Indonesia"
-            :value="tts.selectedVoiceURI.value"
+            :disabled="tts.status.value === 'loading'"
+            :value="tts.selectedEdgeVoice.value"
             @change="handleVoiceChange"
           >
             <option
-              v-for="voice in tts.indonesianVoices.value"
-              :key="voice.voiceURI"
-              :value="voice.voiceURI"
+              v-for="voice in tts.edgeVoices"
+              :key="voice.id"
+              :value="voice.id"
             >
-              {{ voice.name }} ({{ voice.localService ? 'Offline' : 'Online' }})
+              {{ voice.label }}
             </option>
           </select>
         </div>
 
         <p
-          v-if="tts.isSupported.value && tts.voicesLoaded.value && !tts.hasIndonesianVoice.value"
+          v-if="tts.activeEngine.value === 'web-speech' && tts.voicesLoaded.value && !tts.hasIndonesianVoice.value"
           class="alert alert-warning text-dark small mt-3 mb-0"
           role="note"
         >
-          Suara Bahasa Indonesia (id-ID) belum tersedia di perangkat ini. Pembacaan akan memakai suara bawaan peramban.
+          Suara Bahasa Indonesia (id-ID) belum tersedia di perangkat ini. Pembacaan memakai suara bawaan peramban.
         </p>
 
         <p

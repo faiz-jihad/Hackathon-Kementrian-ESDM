@@ -104,6 +104,14 @@ export interface WmsMetaResponse {
   isExpired: boolean
 }
 
+export type EdgeTtsVoiceId = 'id-ID-GadisNeural' | 'id-ID-ArdiNeural'
+
+export interface MerapiTtsRequestPayload {
+  text: string
+  voice?: EdgeTtsVoiceId
+  reportId?: string
+}
+
 export type TelemetryEventPayload =
   | { type: 'mode_select'; mode: AccessibilityMode }
   | { type: 'connection_access'; origin: DataOrigin }

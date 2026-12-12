@@ -4,6 +4,8 @@ import { EMPTY_OPTIONAL_TEXT } from '../shared/constants/merapi.ts'
 import { SIMULATION_MERAPI_BUNDLE } from '../shared/data/simulation.ts'
 import {
   buildMerapiSpeechChunks,
+  buildMerapiSpeechText,
+  computeTtsTextHash,
   getIndonesianVoices,
   isIndonesianVoice,
   normalizeIndonesianSpeechText,
@@ -160,4 +162,18 @@ test('Indonesian voice detection and ranking adapt to locale variants, online qu
   const noIndonesian = pickPreferredIndonesianVoice([voices[0]], { isOnline: true })
   assert.equal(noIndonesian.voice, null)
   assert.equal(noIndonesian.indonesianVoices.length, 0)
+})
+
+test('buildMerapiSpeechText and computeTtsTextHash produce deterministic normalized text and hashes', () => {
+  const speechText = buildMerapiSpeechText(SIMULATION_MERAPI_BUNDLE)
+  assert.ok(speechText.includes('Gunung Merapi. Status resmi saat ini: Level 3, Siaga.'))
+  assert.ok(speechText.includes('5 sampai 7 kilometer'))
+
+  const hashA = computeTtsTextHash(speechText)
+  const hashB = computeTtsTextHash(speechText)
+  const hashChanged = computeTtsTextHash(`${speechText} perubahan`)
+
+  assert.equal(hashA, hashB)
+  assert.equal(hashA.length, 8)
+  assert.notEqual(hashA, hashChanged)
 })
