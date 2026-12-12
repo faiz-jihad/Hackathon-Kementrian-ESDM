@@ -7,27 +7,12 @@ const props = defineProps<{
 }>()
 
 const showFullOfficial = ref(false)
-const officialPanelSectionRef = ref<HTMLElement | null>(null)
-const officialPanelBodyRef = ref<HTMLElement | null>(null)
 
 const hasSimplifiedGuidance = computed(
   () =>
     props.bundle.explanation.guidance.source !== 'official-fallback' &&
     props.bundle.explanation.guidance.points.length > 0
 )
-
-async function openOfficialFullReport(): Promise<void> {
-  showFullOfficial.value = true
-  await nextTick()
-  const prefersReducedMotion =
-    typeof window !== 'undefined' &&
-    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  officialPanelSectionRef.value?.scrollIntoView({
-    behavior: prefersReducedMotion ? 'auto' : 'smooth',
-    block: 'start'
-  })
-  officialPanelBodyRef.value?.focus({ preventScroll: true })
-}
 
 const POINT_ICON_MAP: Record<PointIcon, string> = {
   volcano: 'bi-triangle-fill',
@@ -76,25 +61,14 @@ function getPointIconClass(icon: PointIcon): string {
 
     <section class="card mb-4 shadow-sm" aria-labelledby="heading-bahaya-langkah-aman">
       <div class="card-body p-3 p-sm-4">
-        <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
-          <div>
-            <h2 id="heading-bahaya-langkah-aman" class="h4 fw-bold mb-1 d-flex align-items-center gap-2">
-              <i class="bi bi-shield-fill-check text-primary" aria-hidden="true" />
-              <span>Bahaya &amp; Langkah Aman</span>
-            </h2>
-            <p v-if="hasSimplifiedGuidance" class="small text-secondary mb-0">
-              Ringkasan bahasa sederhana berdasarkan laporan resmi PVMBG.
-            </p>
-          </div>
-          <button
-            v-if="hasSimplifiedGuidance"
-            type="button"
-            class="btn btn-outline-primary btn-sm touch-target fw-semibold"
-            @click="openOfficialFullReport"
-          >
-            <i class="bi bi-file-earmark-text me-1" aria-hidden="true" />
-            <span>Lihat teks resmi PVMBG</span>
-          </button>
+        <div class="mb-3">
+          <h2 id="heading-bahaya-langkah-aman" class="h4 fw-bold mb-1 d-flex align-items-center gap-2">
+            <i class="bi bi-shield-fill-check text-primary" aria-hidden="true" />
+            <span>Bahaya &amp; Langkah Aman</span>
+          </h2>
+          <p v-if="hasSimplifiedGuidance" class="small text-secondary mb-0">
+            Ringkasan bahasa sederhana berdasarkan laporan resmi PVMBG.
+          </p>
         </div>
 
         <template v-if="hasSimplifiedGuidance">
@@ -210,7 +184,7 @@ function getPointIconClass(icon: PointIcon): string {
 
     <HazardMapSection :is-online="isOnline" />
 
-    <section ref="officialPanelSectionRef" class="card mb-4" aria-labelledby="heading-teks-resmi">
+    <section class="card mb-4" aria-labelledby="heading-teks-resmi">
       <div class="card-header bg-white p-0">
         <h2 id="heading-teks-resmi" class="h5 mb-0">
           <button
@@ -235,10 +209,8 @@ function getPointIconClass(icon: PointIcon): string {
 
       <div
         id="panel-teks-resmi"
-        ref="officialPanelBodyRef"
         class="collapse"
         :class="{ show: showFullOfficial }"
-        tabindex="-1"
       >
         <div class="card-body p-3 p-sm-4">
           <template v-if="hasSimplifiedGuidance">

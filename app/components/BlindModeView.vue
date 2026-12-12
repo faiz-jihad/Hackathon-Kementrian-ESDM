@@ -7,27 +7,12 @@ const props = defineProps<{
 
 const tts = useMerapiTts()
 const showFullOfficial = ref(false)
-const officialPanelSectionRef = ref<HTMLElement | null>(null)
-const officialPanelBodyRef = ref<HTMLElement | null>(null)
 
 const hasSimplifiedGuidance = computed(
   () =>
     props.bundle.explanation.guidance.source !== 'official-fallback' &&
     props.bundle.explanation.guidance.points.length > 0
 )
-
-async function openOfficialFullReport(): Promise<void> {
-  showFullOfficial.value = true
-  await nextTick()
-  const prefersReducedMotion =
-    typeof window !== 'undefined' &&
-    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-  officialPanelSectionRef.value?.scrollIntoView({
-    behavior: prefersReducedMotion ? 'auto' : 'smooth',
-    block: 'start'
-  })
-  officialPanelBodyRef.value?.focus({ preventScroll: true })
-}
 
 const pauseResumeLabel = computed(() =>
   tts.status.value === 'paused' ? 'Lanjutkan' : 'Jeda'
@@ -154,23 +139,13 @@ defineExpose({
 
     <section class="card mb-4" aria-labelledby="heading-netra-bahaya-langkah">
       <div class="card-body p-3 p-sm-4">
-        <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
-          <div>
-            <h2 id="heading-netra-bahaya-langkah" class="h4 fw-bold mb-1">
-              Bahaya dan Langkah Aman
-            </h2>
-            <p v-if="hasSimplifiedGuidance" class="small text-secondary mb-0">
-              Ringkasan bahasa sederhana berdasarkan laporan resmi PVMBG.
-            </p>
-          </div>
-          <button
-            v-if="hasSimplifiedGuidance"
-            type="button"
-            class="btn btn-outline-primary btn-sm touch-target fw-semibold"
-            @click="openOfficialFullReport"
-          >
-            Lihat teks resmi PVMBG
-          </button>
+        <div class="mb-3">
+          <h2 id="heading-netra-bahaya-langkah" class="h4 fw-bold mb-1">
+            Bahaya dan Langkah Aman
+          </h2>
+          <p v-if="hasSimplifiedGuidance" class="small text-secondary mb-0">
+            Ringkasan bahasa sederhana berdasarkan laporan resmi PVMBG.
+          </p>
         </div>
 
         <template v-if="hasSimplifiedGuidance">
@@ -241,7 +216,7 @@ defineExpose({
       </div>
     </section>
 
-    <section ref="officialPanelSectionRef" class="card mb-4" aria-labelledby="heading-netra-laporan-lengkap">
+    <section class="card mb-4" aria-labelledby="heading-netra-laporan-lengkap">
       <div class="card-body p-3 p-sm-4">
         <h2 id="heading-netra-laporan-lengkap" class="h4 fw-bold mb-3">
           {{ hasSimplifiedGuidance ? 'Laporan Resmi Lengkap PVMBG' : 'Detail Pengamatan Resmi' }}
@@ -264,10 +239,8 @@ defineExpose({
 
         <div
           id="panel-netra-teks-resmi"
-          ref="officialPanelBodyRef"
           class="collapse"
           :class="{ show: showFullOfficial }"
-          tabindex="-1"
         >
           <template v-if="hasSimplifiedGuidance">
             <h3 class="h6 fw-bold mb-1">
