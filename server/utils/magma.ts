@@ -242,6 +242,26 @@ function parseActivityLevel(rawStatus: unknown): ActivityLevel | null {
   return null
 }
 
+export function formatMagmaReporter(raw: unknown): string {
+  if (!isNonEmptyString(raw)) {
+    return EMPTY_OPTIONAL_TEXT
+  }
+  const seen = new Set<string>()
+  const names: string[] = []
+  for (const part of raw.split('#')) {
+    const cleaned = part.trim()
+    if (!cleaned) {
+      continue
+    }
+    const key = cleaned.toLowerCase()
+    if (!seen.has(key)) {
+      seen.add(key)
+      names.push(cleaned)
+    }
+  }
+  return names.length > 0 ? names.join(', ') : EMPTY_OPTIONAL_TEXT
+}
+
 export function normalizeMagmaVarItem(rawItem: unknown, locationRemark?: string | null): OfficialMerapiReport {
   if (!rawItem || typeof rawItem !== 'object') {
     throw new MagmaUpstreamError('Struktur respons MAGMA tidak valid.', 502)
@@ -345,7 +365,7 @@ export function normalizeMagmaVarItem(rawItem: unknown, locationRemark?: string 
     reportDate,
     reportTimeWib,
     reportPublishedAtIso,
-    reporter: isNonEmptyString(laporan.dibuat_oleh) ? laporan.dibuat_oleh.trim() : EMPTY_OPTIONAL_TEXT,
+    reporter: formatMagmaReporter(laporan.dibuat_oleh),
     officialShareUrl: isNonEmptyString(share?.url) ? share.url.trim() : 'https://magma.esdm.go.id/',
     technicalNarration: {
       visual: visualText,

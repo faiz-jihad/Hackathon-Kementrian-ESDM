@@ -125,6 +125,7 @@ summary:focus-visible,
 }
 
 .wms-tile-grid {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(5, 96px);
   grid-template-rows: repeat(5, 96px);
@@ -132,6 +133,33 @@ summary:focus-visible,
   max-width: none;
   border: 2px solid #334155;
   background-color: #e2e8f0;
+}
+
+.wms-summit-marker {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background-color: rgba(11, 61, 145, 0.9);
+  color: #ffffff;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 2px #111827;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.wms-legend-swatch {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 2px solid #111827;
+  flex-shrink: 0;
 }
 
 .wms-tile-img {

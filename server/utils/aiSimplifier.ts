@@ -1,18 +1,22 @@
 import OpenAI from 'openai'
+import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions'
 import type { OfficialMerapiReport, SimplifiedExplanation } from '../../shared/types/merapi'
 import { validateAiExplanation } from './aiGuardrail.ts'
 import { buildStaticFallbackExplanation } from './fallbackTemplates.ts'
 
 export const AI_TIMEOUT_MS = 10_000
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+const ALLOWED_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high'])
+
+type AllowedReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high'
 
 const SYSTEM_PROMPT = [
-  'Anda adalah asisten penyederhana bahasa teknis vulkanologi menjadi bahasa Indonesia sehari-hari yang sangat jelas untuk warga sekitar Gunung Merapi, termasuk penyandang Tuli dan netra.',
+  'Anda adalah asisten penyederhana bahasa teknis vulkanologi menjadi bahasa Indonesia sehari-hari yang jelas untuk warga sekitar Gunung Merapi, termasuk penyandang Tuli dan netra.',
   'ATURAN KETAT:',
   '1. Anda HANYA menyederhanakan pengamatan visual, cuaca, dan kegempaan yang diberikan.',
   '2. DILARANG mengubah, menebak, atau menyebutkan level/status aktivitas yang berbeda dari fakta resmi.',
   '3. DILARANG membuat rekomendasi baru atau bertentangan dengan anjuran resmi PVMBG.',
-  '4. Hasilkan JSON valid TANPA teks lain di luar JSON dengan format persis:',
+  '4. Jawab langsung dengan JSON valid tanpa pengantar apa pun, memakai format persis:',
   '{"points":[{"icon":"volcano|activity|wind|shield|info","label":"Judul singkat","text":"1-2 kalimat bahasa Indonesia sederhana tanpa jargon teknis sulit."}]}',
   '5. Jumlah poin minimal 3 dan maksimal 5. Setiap poin maksimal 2 kalimat.'
 ].join('\n')
@@ -28,6 +32,29 @@ export interface AiSimplifierConfig {
   baseUrl: string
   apiKey: string
   model: string
+  reasoningEffort?: string
+}
+
+export interface AiChatClient {
+  chat: {
+    completions: {
+      create: (
+        body: ChatCompletionCreateParamsNonStreaming,
+        options?: { signal?: AbortSignal }
+      ) => Promise<{
+        choices?: Array<{ message?: { content?: string | null } | null }>
+      }>
+    }
+  }
+}
+
+export interface SimplifyOptions {
+  createClient?: (opts: {
+    baseURL: string
+    apiKey: string
+    timeout: number
+    maxRetries: number
+  }) => AiChatClient
 }
 
 function isValidAiBaseUrl(rawUrl: string): boolean {
@@ -42,9 +69,42 @@ function isValidAiBaseUrl(rawUrl: string): boolean {
   }
 }
 
+export function normalizeReasoningEffort(raw?: string): AllowedReasoningEffort | undefined {
+  const cleaned = raw?.trim().toLowerCase()
+  if (!cleaned || !ALLOWED_REASONING_EFFORTS.has(cleaned)) {
+    return undefined
+  }
+  return cleaned as AllowedReasoningEffort
+}
+
+export function isAiTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') {
+    return false
+  }
+  if (err instanceof OpenAI.APIConnectionTimeoutError) {
+    return true
+  }
+  const maybeErr = err as { name?: unknown; message?: unknown; cause?: unknown }
+  const name = typeof maybeErr.name === 'string' ? maybeErr.name : ''
+  const message = typeof maybeErr.message === 'string' ? maybeErr.message : ''
+  if (
+    name === 'APIConnectionTimeoutError' ||
+    name === 'TimeoutError' ||
+    name === 'AbortError' ||
+    /timed?\s*out/i.test(message)
+  ) {
+    return true
+  }
+  if (maybeErr.cause && maybeErr.cause !== err) {
+    return isAiTimeoutError(maybeErr.cause)
+  }
+  return false
+}
+
 export async function simplifyMerapiReport(
   official: OfficialMerapiReport,
-  config: AiSimplifierConfig
+  config: AiSimplifierConfig,
+  options: SimplifyOptions = {}
 ): Promise<SimplifiedExplanation> {
   const cached = validatedExplanationCache.get(official.reportId)
   if (cached) {
@@ -63,12 +123,19 @@ export async function simplifyMerapiReport(
     return buildStaticFallbackExplanation(official, 'AI_BASE_URL tidak valid atau tidak aman.')
   }
 
-  const client = new OpenAI({
-    baseURL: baseUrl,
-    apiKey,
-    timeout: AI_TIMEOUT_MS,
-    maxRetries: 0
-  })
+  const client = options.createClient
+    ? options.createClient({
+        baseURL: baseUrl,
+        apiKey,
+        timeout: AI_TIMEOUT_MS,
+        maxRetries: 0
+      })
+    : new OpenAI({
+        baseURL: baseUrl,
+        apiKey,
+        timeout: AI_TIMEOUT_MS,
+        maxRetries: 0
+      })
 
   const technicalPrompt = [
     `Status Resmi Terkunci (referensi saja, jangan diubah): ${official.activityStatusLabel}`,
@@ -79,21 +146,22 @@ export async function simplifyMerapiReport(
     `- Catatan kegempaan:\n${official.technicalNarration.seismicity.map((item) => `  * ${item}`).join('\n')}`
   ].join('\n')
 
+  const reasoningEffort = normalizeReasoningEffort(config.reasoningEffort)
+  const requestBody: ChatCompletionCreateParamsNonStreaming = {
+    model,
+    temperature: 0.2,
+    max_tokens: 1200,
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: technicalPrompt }
+    ],
+    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {})
+  }
+
   try {
-    const completion = await client.chat.completions.create(
-      {
-        model,
-        temperature: 0.2,
-        max_tokens: 650,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: technicalPrompt }
-        ]
-      },
-      {
-        signal: AbortSignal.timeout(AI_TIMEOUT_MS)
-      }
-    )
+    const completion = await client.chat.completions.create(requestBody, {
+      signal: AbortSignal.timeout(AI_TIMEOUT_MS)
+    })
 
     const rawContent = completion.choices?.[0]?.message?.content ?? ''
     const check = validateAiExplanation(rawContent, official)
@@ -120,11 +188,9 @@ export async function simplifyMerapiReport(
     validatedExplanationCache.set(official.reportId, validExplanation)
     return validExplanation
   } catch (err) {
-    const isTimeout =
-      err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
     return buildStaticFallbackExplanation(
       official,
-      isTimeout
+      isAiTimeoutError(err)
         ? 'Layanan AI melebihi batas waktu 10 detik.'
         : 'Layanan AI sementara tidak dapat dihubungi.'
     )

@@ -5,6 +5,7 @@ import {
   MagmaUpstreamError,
   decodeSafeHtmlEntities,
   fetchLatestMerapiFromMagma,
+  formatMagmaReporter,
   normalizeMagmaVarItem,
   resetMagmaCacheForTesting
 } from '../server/utils/magma.ts'
@@ -97,6 +98,13 @@ test('normalizeMagmaVarItem rejects incomplete reports missing required official
 
 test('decodeSafeHtmlEntities decodes safe text entities without HTML parsing', () => {
   assert.equal(decodeSafeHtmlEntities('Suhu 20&deg;C &amp; angin tenang&nbsp;'), 'Suhu 20°C & angin tenang')
+})
+
+test('formatMagmaReporter deduplicates and formats hash-delimited MAGMA reporter names', () => {
+  assert.equal(formatMagmaReporter('Tri Mujiyanta#Tri Mujiyanta'), 'Tri Mujiyanta')
+  assert.equal(formatMagmaReporter('Andi#Budi#andi# '), 'Andi, Budi')
+  assert.equal(formatMagmaReporter('   '), EMPTY_OPTIONAL_TEXT)
+  assert.equal(formatMagmaReporter(null), EMPTY_OPTIONAL_TEXT)
 })
 
 test('fetchLatestMerapiFromMagma validates token, parses response, and honors 429', async () => {
