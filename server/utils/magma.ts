@@ -1,7 +1,9 @@
 import type { ActivityLevel, OfficialMerapiReport } from '../../shared/types/merapi'
 import {
   createExternalTimer,
+  extractErrorDetails,
   logExternalEvent,
+  readResponsePreviewForLog,
   sanitizeUrlForLog
 } from './externalLogger.ts'
 
@@ -449,13 +451,18 @@ async function fetchLocationHazardRemark(
       signal: AbortSignal.timeout(Math.min(4000, timeoutMs))
     })
     if (!response.ok) {
+      const durationMs = timer.elapsedMs()
+      const responsePreview = await readResponsePreviewForLog(response)
       logExternalEvent({
         level: 'warn',
         service: 'magma-location',
         event: 'fetch_http_error',
         status: response.status,
-        durationMs: timer.elapsedMs(),
-        meta: { target }
+        durationMs,
+        meta: {
+          target,
+          ...(responsePreview ? { responsePreview } : {})
+        }
       })
       return cachedLocation?.remark ?? null
     }
@@ -485,7 +492,7 @@ async function fetchLocationHazardRemark(
       durationMs: timer.elapsedMs(),
       meta: {
         target,
-        errorName: err instanceof Error ? err.name : 'UnknownError'
+        ...extractErrorDetails(err)
       }
     })
     return cachedLocation?.remark ?? null
@@ -632,7 +639,7 @@ export async function fetchLatestMerapiFromMagma(options: FetchMagmaOptions): Pr
         durationMs: timer.elapsedMs(),
         meta: {
           target,
-          errorName: err instanceof Error ? err.name : 'UnknownError'
+          ...extractErrorDetails(err)
         }
       })
       throw new MagmaUpstreamError(
@@ -674,13 +681,18 @@ export async function fetchLatestMerapiFromMagma(options: FetchMagmaOptions): Pr
     }
 
     if (!response.ok) {
+      const durationMs = timer.elapsedMs()
+      const responsePreview = await readResponsePreviewForLog(response)
       logExternalEvent({
         level: response.status >= 500 ? 'error' : 'warn',
         service: 'magma-var',
         event: 'http_error',
         status: response.status,
-        durationMs: timer.elapsedMs(),
-        meta: { target }
+        durationMs,
+        meta: {
+          target,
+          ...(responsePreview ? { responsePreview } : {})
+        }
       })
       throw new MagmaUpstreamError(
         `MAGMA API mengembalikan status HTTP ${response.status}.`,
@@ -691,14 +703,17 @@ export async function fetchLatestMerapiFromMagma(options: FetchMagmaOptions): Pr
     let payload: unknown
     try {
       payload = await response.json()
-    } catch {
+    } catch (err) {
       logExternalEvent({
         level: 'error',
         service: 'magma-var',
         event: 'invalid_json',
         status: response.status,
         durationMs: timer.elapsedMs(),
-        meta: { target }
+        meta: {
+          target,
+          ...extractErrorDetails(err)
+        }
       })
       throw new MagmaUpstreamError('Respons JSON dari MAGMA API tidak dapat dibaca.', 502)
     }

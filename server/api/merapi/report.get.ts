@@ -1,5 +1,6 @@
 import type { MerapiReportApiResponse } from '../../../shared/types/merapi'
 import { simplifyMerapiReport } from '../../utils/aiSimplifier'
+import { extractErrorDetails, logExternalEvent } from '../../utils/externalLogger'
 import { fetchLatestMerapiFromMagma, MagmaUpstreamError } from '../../utils/magma'
 import { recordTelemetryEvent } from '../../utils/telemetry'
 
@@ -41,6 +42,13 @@ export default defineEventHandler(async (event): Promise<MerapiReportApiResponse
         statusMessage: err.message
       })
     }
+    logExternalEvent({
+      level: 'error',
+      service: 'magma-var',
+      event: 'unexpected_error',
+      status: 502,
+      meta: extractErrorDetails(err)
+    })
     throw createError({
       statusCode: 502,
       statusMessage: 'Gagal mengambil laporan Gunung Merapi dari server MAGMA.'

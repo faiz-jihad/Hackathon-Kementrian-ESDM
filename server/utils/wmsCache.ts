@@ -1,7 +1,9 @@
 import type { WmsLayerKey, WmsLayerOption, WmsMetaResponse } from '../../shared/types/merapi'
 import {
   createExternalTimer,
+  extractErrorDetails,
   logExternalEvent,
+  readResponsePreviewForLog,
   sanitizeUrlForLog
 } from './externalLogger.ts'
 import { DISCLAIMER_TEXT, SOURCE_LABEL, validateMagmaBaseUrl } from './magma.ts'
@@ -158,7 +160,23 @@ export async function getWmsTile(options: {
   }
 
   const fetchImpl = options.fetchImpl ?? fetch
-  const tileUrl = buildWmsTileUrl(options.baseUrl, options.layer, options.x, options.y)
+  let tileUrl: string
+  try {
+    tileUrl = buildWmsTileUrl(options.baseUrl, options.layer, options.x, options.y)
+  } catch (err) {
+    logExternalEvent({
+      level: 'warn',
+      service: 'magma-wms',
+      event: 'config_invalid',
+      meta: {
+        layer: options.layer,
+        x: options.x,
+        y: options.y,
+        ...extractErrorDetails(err)
+      }
+    })
+    throw err
+  }
   const target = sanitizeUrlForLog(tileUrl)
   const timer = createExternalTimer()
 
@@ -182,7 +200,7 @@ export async function getWmsTile(options: {
         layer: options.layer,
         x: options.x,
         y: options.y,
-        errorName: err instanceof Error ? err.name : 'UnknownError'
+        ...extractErrorDetails(err)
       }
     })
     throw err
@@ -201,13 +219,23 @@ export async function getWmsTile(options: {
   }
 
   if (!response.ok) {
+    const durationMs = timer.elapsedMs()
+    const contentType = response.headers.get('content-type')?.trim()
+    const responsePreview = await readResponsePreviewForLog(response)
     logExternalEvent({
       level: response.status >= 500 ? 'error' : 'warn',
       service: 'magma-wms',
       event: 'http_error',
       status: response.status,
-      durationMs: timer.elapsedMs(),
-      meta: { target, layer: options.layer, x: options.x, y: options.y }
+      durationMs,
+      meta: {
+        target,
+        layer: options.layer,
+        x: options.x,
+        y: options.y,
+        ...(contentType ? { contentType } : {}),
+        ...(responsePreview ? { responsePreview } : {})
+      }
     })
     throw new Error(`Layanan WMS mengembalikan HTTP ${response.status}.`)
   }

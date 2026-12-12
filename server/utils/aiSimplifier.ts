@@ -4,8 +4,10 @@ import type { OfficialMerapiReport, SimplifiedExplanation } from '../../shared/t
 import { validateAiExplanation } from './aiGuardrail.ts'
 import {
   createExternalTimer,
+  extractErrorDetails,
   logExternalEvent,
-  sanitizeUrlForLog
+  sanitizeUrlForLog,
+  truncateForLog
 } from './externalLogger.ts'
 import { buildStaticFallbackExplanation } from './fallbackTemplates.ts'
 
@@ -215,7 +217,9 @@ export async function simplifyMerapiReport(
           model,
           ...(reasoningEffort ? { reasoningEffort } : {}),
           reportId: official.reportId,
-          reason: check.reason
+          reason: check.reason,
+          rawLength: rawContent.length,
+          rawPreview: truncateForLog(rawContent, 200)
         }
       })
       return buildStaticFallbackExplanation(official, check.reason)
@@ -254,8 +258,11 @@ export async function simplifyMerapiReport(
     return validExplanation
   } catch (err) {
     const timedOut = isAiTimeoutError(err)
-    const errObj = err as { status?: unknown; name?: unknown; code?: unknown } | null
-    const errStatus = typeof errObj?.status === 'number' ? errObj.status : undefined
+    const errObj = err as { status?: unknown } | null
+    const errStatus =
+      typeof errObj?.status === 'number' && Number.isFinite(errObj.status)
+        ? errObj.status
+        : undefined
     logExternalEvent({
       level: timedOut ? 'warn' : 'error',
       service: 'ai',
@@ -267,8 +274,7 @@ export async function simplifyMerapiReport(
         model,
         ...(reasoningEffort ? { reasoningEffort } : {}),
         reportId: official.reportId,
-        errorName: err instanceof Error ? err.name : 'UnknownError',
-        ...(typeof errObj?.code === 'string' ? { errorCode: errObj.code } : {})
+        ...extractErrorDetails(err)
       }
     })
     return buildStaticFallbackExplanation(
