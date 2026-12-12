@@ -1,7 +1,7 @@
 export type ExternalLogLevel = 'debug' | 'info' | 'warn' | 'error'
 export type ExternalLogConfigLevel = ExternalLogLevel | 'silent'
 export type ExternalLogFormat = 'pretty' | 'json'
-export type ExternalServiceName = 'magma-var' | 'magma-location' | 'magma-wms' | 'ai'
+export type ExternalServiceName = 'magma-var' | 'magma-location' | 'magma-wms' | 'ai' | 'tts'
 
 export interface ExternalLogEntry {
   level: ExternalLogLevel
@@ -62,6 +62,8 @@ const RESERVED_LOG_FIELDS = new Set([
 const PRETTY_PRIORITY_KEYS = [
   'model',
   'reasoningEffort',
+  'voice',
+  'textLength',
   'reportId',
   'activityLevel',
   'layer',

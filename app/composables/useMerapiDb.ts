@@ -1,4 +1,6 @@
+import { EDGE_TTS_VOICES } from '../../shared/constants/merapi.ts'
 import type {
+  EdgeTtsVoiceId,
   OfficialMerapiReport,
   PointIcon,
   SimplifiedExplanation,
@@ -6,10 +8,12 @@ import type {
 } from '../../shared/types/merapi'
 
 const ALLOWED_POINT_ICONS = new Set<PointIcon>(['volcano', 'activity', 'wind', 'shield', 'info'])
+const ALLOWED_EDGE_VOICES = new Set<EdgeTtsVoiceId>(EDGE_TTS_VOICES.map((voice) => voice.id))
 
 const DB_NAME = 'inclusive-merapi-db'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const STORE_NAME = 'reports'
+const AUDIO_STORE_NAME = 'tts_audio'
 const LATEST_KEY = 'latest'
 const STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000
 const IDB_TIMEOUT_MS = 2000
@@ -19,6 +23,16 @@ export interface CachedReportRecord {
   official: OfficialMerapiReport
   explanation: SimplifiedExplanation
   syncedAtIso: string
+}
+
+export interface CachedTtsAudioRecord {
+  id: string
+  reportId: string
+  voice: EdgeTtsVoiceId
+  textHash: string
+  mimeType: string
+  audioBuffer: ArrayBuffer
+  cachedAtIso: string
 }
 
 function withIdbTimeout<T>(
@@ -74,16 +88,25 @@ function openDatabase(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: 'id' })
       }
+      if (!db.objectStoreNames.contains(AUDIO_STORE_NAME)) {
+        db.createObjectStore(AUDIO_STORE_NAME, { keyPath: 'id' })
+      }
     }
     request.onsuccess = () => {
+      const db = request.result
       if (isSettled()) {
-        request.result.close()
+        db.close()
         return
       }
-      resolve(request.result)
+      db.onversionchange = () => {
+        db.close()
+      }
+      resolve(db)
     }
     request.onerror = () => reject(request.error ?? new Error('Gagal membuka IndexedDB.'))
-    request.onblocked = () => reject(new Error('Akses IndexedDB diblokir oleh tab lain.'))
+    request.onblocked = () => {
+      // Allow short-lived transactions in another tab to close before timing out.
+    }
   })
 }
 
@@ -234,6 +257,93 @@ export async function loadLatestReportPair(): Promise<{
       record: raw,
       isStale: isRecordStale(raw.official)
     }
+  } catch {
+    return null
+  } finally {
+    db?.close()
+  }
+}
+
+export function isValidCachedTtsAudioRecord(record: unknown): record is CachedTtsAudioRecord {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    return false
+  }
+  const candidate = record as Partial<CachedTtsAudioRecord>
+  return Boolean(
+    typeof candidate.id === 'string' &&
+      candidate.id.trim().length > 0 &&
+      typeof candidate.reportId === 'string' &&
+      candidate.reportId.trim().length > 0 &&
+      typeof candidate.voice === 'string' &&
+      ALLOWED_EDGE_VOICES.has(candidate.voice as EdgeTtsVoiceId) &&
+      typeof candidate.textHash === 'string' &&
+      candidate.textHash.trim().length > 0 &&
+      candidate.mimeType === 'audio/mpeg' &&
+      candidate.audioBuffer instanceof ArrayBuffer &&
+      candidate.audioBuffer.byteLength > 0 &&
+      typeof candidate.cachedAtIso === 'string' &&
+      candidate.cachedAtIso.trim().length > 0
+  )
+}
+
+export async function saveTtsAudioCache(
+  entry: Omit<CachedTtsAudioRecord, 'id'>
+): Promise<boolean> {
+  const record: CachedTtsAudioRecord = {
+    ...entry,
+    id: `${LATEST_KEY}:${entry.voice}`
+  }
+
+  if (!isValidCachedTtsAudioRecord(record)) {
+    return false
+  }
+
+  let db: IDBDatabase | null = null
+  try {
+    db = await openDatabase()
+    await withIdbTimeout<void>('Batas waktu transaksi tulis audio IndexedDB terlampaui.', (resolve, reject) => {
+      const tx = db!.transaction(AUDIO_STORE_NAME, 'readwrite')
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error ?? new Error('Gagal menyimpan cache audio IndexedDB.'))
+      tx.onabort = () => reject(tx.error ?? new Error('Transaksi audio IndexedDB dibatalkan.'))
+      tx.objectStore(AUDIO_STORE_NAME).put(record)
+    })
+    return true
+  } catch {
+    return false
+  } finally {
+    db?.close()
+  }
+}
+
+export async function loadTtsAudioCache(
+  voice: EdgeTtsVoiceId,
+  expectedReportId: string,
+  expectedTextHash: string
+): Promise<CachedTtsAudioRecord | null> {
+  if (!expectedReportId || !expectedTextHash) {
+    return null
+  }
+
+  let db: IDBDatabase | null = null
+  try {
+    db = await openDatabase()
+    const raw = await withIdbTimeout<unknown>('Batas waktu baca audio IndexedDB terlampaui.', (resolve, reject) => {
+      const tx = db!.transaction(AUDIO_STORE_NAME, 'readonly')
+      const req = tx.objectStore(AUDIO_STORE_NAME).get(`${LATEST_KEY}:${voice}`)
+      req.onsuccess = () => resolve(req.result ?? null)
+      req.onerror = () => reject(req.error ?? new Error('Gagal membaca cache audio IndexedDB.'))
+      tx.onerror = () => reject(tx.error ?? new Error('Gagal membaca transaksi audio IndexedDB.'))
+      tx.onabort = () => reject(tx.error ?? new Error('Transaksi baca audio IndexedDB dibatalkan.'))
+    })
+
+    if (!isValidCachedTtsAudioRecord(raw)) {
+      return null
+    }
+    if (raw.reportId !== expectedReportId || raw.textHash !== expectedTextHash) {
+      return null
+    }
+    return raw
   } catch {
     return null
   } finally {

@@ -2,16 +2,22 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { EMPTY_OPTIONAL_TEXT } from '../shared/constants/merapi.ts'
 import { SIMULATION_MERAPI_BUNDLE } from '../shared/data/simulation.ts'
-import { isValidCachedRecord } from '../app/composables/useMerapiDb.ts'
-import { buildMerapiNarrationText } from '../app/composables/useMerapiTts.ts'
+import {
+  isValidCachedRecord,
+  isValidCachedTtsAudioRecord
+} from '../app/composables/useMerapiDb.ts'
 import { hasSimplifiedGuidancePoints } from '../app/composables/useOfficialReportPresentation.ts'
+import {
+  buildMerapiSpeechChunks,
+  buildMerapiSpeechText
+} from '../app/utils/indonesianTts.ts'
 
-test('buildMerapiNarrationText reads unified flow without repeating raw official guidance when simplified guidance is active', () => {
-  const narration = buildMerapiNarrationText(SIMULATION_MERAPI_BUNDLE)
+test('buildMerapiSpeechText reads unified flow without repeating raw official guidance when simplified guidance is active', () => {
+  const narration = buildMerapiSpeechText(SIMULATION_MERAPI_BUNDLE)
 
   const statusIdx = narration.indexOf('Status resmi saat ini:')
-  const guidanceIdx = narration.indexOf('Bahaya dan langkah aman, ringkasan dari laporan resmi PVMBG:')
-  const observationIdx = narration.indexOf('Kondisi gunung hari ini:')
+  const guidanceIdx = narration.indexOf('Bahaya dan langkah aman, ringkasan dari laporan resmi P V M B G.')
+  const observationIdx = narration.indexOf('Kondisi gunung hari ini.')
   const sourceIdx = narration.indexOf('Sumber data:')
 
   assert.ok(statusIdx >= 0)
@@ -20,12 +26,12 @@ test('buildMerapiNarrationText reads unified flow without repeating raw official
   assert.ok(sourceIdx > observationIdx)
 
   assert.equal(narration.includes('Potensi bahaya resmi:'), false)
-  assert.equal(narration.includes('Rekomendasi resmi PVMBG:'), false)
+  assert.equal(narration.includes('Rekomendasi resmi P V M B G.'), false)
   assert.equal(narration.includes('Penjelasan bahasa sederhana:'), false)
   assert.equal(narration.includes('..'), false)
 })
 
-test('buildMerapiNarrationText handles AI guidance, empty guidance fallback, observation notice, and clean punctuation', () => {
+test('buildMerapiSpeechChunks and buildMerapiSpeechText handle AI guidance, official fallback with/without hazardPotential, notice, and clean punctuation', () => {
   const aiBundle = {
     ...SIMULATION_MERAPI_BUNDLE,
     explanation: {
@@ -51,8 +57,8 @@ test('buildMerapiNarrationText handles AI guidance, empty guidance fallback, obs
       ]
     }
   }
-  const aiNarration = buildMerapiNarrationText(aiBundle)
-  assert.ok(aiNarration.includes('Poin 1, Patuhi jarak aman. Jauhi sektor selatan sejauh 5 km.'))
+  const aiNarration = buildMerapiSpeechText(aiBundle)
+  assert.ok(aiNarration.includes('Poin 1, Patuhi jarak aman. Jauhi sektor selatan sejauh 5 kilometer.'))
   assert.ok(aiNarration.includes('Poin 1, Asap kawah. Terlihat asap putih tipis.'))
   assert.equal(aiNarration.includes('..'), false)
 
@@ -75,11 +81,12 @@ test('buildMerapiNarrationText handles AI guidance, empty guidance fallback, obs
     }
   }
 
-  const narration = buildMerapiNarrationText(fallbackBundle)
+  const narration = buildMerapiSpeechText(fallbackBundle)
+  const chunks = buildMerapiSpeechChunks(fallbackBundle)
 
   const statusIdx = narration.indexOf('Status resmi saat ini:')
-  const recIdx = narration.indexOf('Rekomendasi resmi PVMBG:')
-  const observationIdx = narration.indexOf('Kondisi gunung hari ini:')
+  const recIdx = narration.indexOf('Rekomendasi resmi P V M B G.')
+  const observationIdx = narration.indexOf('Kondisi gunung hari ini.')
   const noticeIdx = narration.indexOf('Ringkasan pengamatan terbaru belum tersedia.')
   const sourceIdx = narration.indexOf('Sumber data:')
 
@@ -90,13 +97,23 @@ test('buildMerapiNarrationText handles AI guidance, empty guidance fallback, obs
   assert.ok(sourceIdx > noticeIdx)
   assert.equal(narration.includes('Potensi bahaya resmi:'), false)
   assert.equal(narration.includes(EMPTY_OPTIONAL_TEXT), false)
-  assert.ok(narration.includes('1. Jauhi puncak. 2. Siapkan masker.'))
+  assert.ok(chunks.some((chunk) => chunk.includes('1. Jauhi puncak.')))
+  assert.ok(chunks.some((chunk) => chunk.includes('2. Siapkan masker.')))
   assert.equal(narration.includes('\n'), false)
   assert.equal(narration.includes('..'), false)
   assert.equal(
-    narration.includes('Bahaya dan langkah aman, ringkasan dari laporan resmi PVMBG:'),
+    narration.includes('Bahaya dan langkah aman, ringkasan dari laporan resmi P V M B G.'),
     false
   )
+
+  const fallbackWithHazard = buildMerapiSpeechText({
+    ...fallbackBundle,
+    official: {
+      ...fallbackBundle.official,
+      hazardPotential: 'Awan panas guguran radius 5 km.'
+    }
+  })
+  assert.ok(fallbackWithHazard.includes('Potensi bahaya resmi: Awan panas guguran radius 5 kilometer.'))
 })
 
 test('hasSimplifiedGuidancePoints reflects guidance source and non-empty points', () => {
@@ -213,4 +230,29 @@ test('isValidCachedRecord validates guidance schema, item shapes, and rejects le
     }),
     false
   )
+})
+
+test('isValidCachedTtsAudioRecord validates neural voice, mimeType, non-empty ArrayBuffer, and required metadata', () => {
+  const validAudio = {
+    id: 'latest:id-ID-ArdiNeural',
+    reportId: 'MER-SIM-202612120600',
+    voice: 'id-ID-ArdiNeural',
+    textHash: '1a2b3c4d',
+    mimeType: 'audio/mpeg',
+    audioBuffer: new Uint8Array([1, 2, 3]).buffer,
+    cachedAtIso: '2026-12-12T06:00:00+07:00'
+  }
+  assert.equal(isValidCachedTtsAudioRecord(validAudio), true)
+  assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, voice: 'id-ID-GadisNeural' }), true)
+
+  assert.equal(isValidCachedTtsAudioRecord(null), false)
+  assert.equal(isValidCachedTtsAudioRecord([]), false)
+  assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, id: '   ' }), false)
+  assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, reportId: '' }), false)
+  assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, cachedAtIso: ' ' }), false)
+  assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, voice: 'en-US-AriaNeural' }), false)
+  assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, mimeType: 'audio/wav' }), false)
+  assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, audioBuffer: new ArrayBuffer(0) }), false)
+  assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, audioBuffer: [1, 2, 3] }), false)
+  assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, textHash: '' }), false)
 })

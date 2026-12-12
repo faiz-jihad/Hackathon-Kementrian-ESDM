@@ -8,9 +8,42 @@ const props = defineProps<{
 const tts = useMerapiTts()
 const showFullOfficial = ref(false)
 
-const pauseResumeLabel = computed(() =>
-  tts.status.value === 'paused' ? 'Lanjutkan' : 'Jeda'
-)
+const primaryButtonLabel = computed(() => {
+  switch (tts.status.value) {
+    case 'loading':
+      return 'Menyiapkan Audio...'
+    case 'playing':
+      return 'Jeda'
+    case 'paused':
+      return 'Lanjutkan'
+    default:
+      return 'Putar Ringkasan'
+  }
+})
+
+const primaryButtonAriaLabel = computed(() => {
+  switch (tts.status.value) {
+    case 'loading':
+      return 'Menyiapkan audio ringkasan laporan'
+    case 'playing':
+      return 'Jeda pembacaan laporan'
+    case 'paused':
+      return 'Lanjutkan pembacaan laporan'
+    default:
+      return 'Putar ringkasan laporan'
+  }
+})
+
+function handlePrimaryPlaybackClick(): void {
+  if (tts.status.value === 'loading') {
+    return
+  }
+  if (tts.status.value === 'playing' || tts.status.value === 'paused') {
+    tts.togglePauseResume()
+    return
+  }
+  tts.play(props.bundle)
+}
 
 const {
   statusClass,
@@ -21,10 +54,15 @@ const {
   recommendationLines
 } = useOfficialReportPresentation(() => props.bundle)
 
+onMounted(() => {
+  void tts.preload(props.bundle)
+})
+
 watch(
-  () => props.bundle.official.reportId,
+  [() => props.bundle.official.reportId, () => props.bundle.explanation.generatedAtIso],
   () => {
     tts.stop()
+    void tts.preload(props.bundle)
   }
 )
 
@@ -59,34 +97,34 @@ defineExpose({
           <button
             type="button"
             class="btn btn-primary touch-target fw-semibold"
+            :class="{ disabled: tts.status.value === 'loading' }"
             :disabled="!tts.isSupported.value"
-            aria-label="Putar ringkasan laporan"
-            @click="tts.play(props.bundle)"
+            :aria-disabled="tts.status.value === 'loading' ? 'true' : undefined"
+            :aria-busy="tts.status.value === 'loading'"
+            :aria-label="primaryButtonAriaLabel"
+            @click="handlePrimaryPlaybackClick"
           >
-            <i class="bi bi-play-fill me-1" aria-hidden="true" />
-            <span>Putar Ringkasan</span>
-          </button>
-
-          <button
-            type="button"
-            class="btn btn-outline-primary touch-target fw-semibold"
-            :disabled="!tts.isSupported.value || tts.status.value === 'idle'"
-            :aria-label="tts.status.value === 'paused' ? 'Lanjutkan pembacaan' : 'Jeda pembacaan'"
-            @click="tts.togglePauseResume()"
-          >
-            <i
-              class="bi me-1"
-              :class="tts.status.value === 'paused' ? 'bi-play-circle' : 'bi-pause-fill'"
+            <span
+              v-if="tts.status.value === 'loading'"
+              class="spinner-border spinner-border-sm me-2"
               aria-hidden="true"
             />
-            <span>{{ pauseResumeLabel }}</span>
+            <i
+              v-else
+              class="bi me-1"
+              :class="tts.status.value === 'playing' ? 'bi-pause-fill' : 'bi-play-fill'"
+              aria-hidden="true"
+            />
+            <span>{{ primaryButtonLabel }}</span>
           </button>
 
           <button
             type="button"
             class="btn btn-outline-dark touch-target fw-semibold"
-            :disabled="!tts.isSupported.value"
-            aria-label="Ulangi dari awal"
+            :class="{ disabled: tts.status.value === 'loading' }"
+            :disabled="!tts.isSupported.value || (!tts.hasStartedPlayback.value && tts.status.value === 'idle')"
+            :aria-disabled="tts.status.value === 'loading' ? 'true' : undefined"
+            aria-label="Ulangi dari awal pembacaan laporan"
             @click="tts.replay(props.bundle)"
           >
             <i class="bi bi-arrow-counterclockwise me-1" aria-hidden="true" />
@@ -121,6 +159,14 @@ defineExpose({
             <span>Pelan</span>
           </button>
         </div>
+
+        <p
+          v-if="tts.activeEngine.value === 'web-speech' && tts.voicesLoaded.value && !tts.hasIndonesianVoice.value"
+          class="alert alert-warning text-dark small mt-3 mb-0"
+          role="note"
+        >
+          Suara Bahasa Indonesia (id-ID) belum tersedia di perangkat ini. Pembacaan memakai suara bawaan peramban.
+        </p>
 
         <p
           class="mb-0 small fw-semibold text-dark"
