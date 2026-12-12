@@ -12,6 +12,7 @@ import {
 } from './useMerapiDb'
 
 const MIN_REFRESH_INTERVAL_MS = 3000
+const CLIENT_FETCH_TIMEOUT_MS = 12_000
 const SERVER_REPORT_ID_PATTERN = /^MER-[0-9A-Za-z_-]{4,32}$/
 
 function sendConnectionTelemetry(origin: DataOrigin): void {
@@ -87,7 +88,10 @@ export function useMerapiReport() {
     const url = query ? `/api/merapi/report?${query}` : '/api/merapi/report'
 
     try {
-      const response = await $fetch<MerapiReportApiResponse>(url)
+      const response = await $fetch<MerapiReportApiResponse>(url, {
+        timeout: CLIENT_FETCH_TIMEOUT_MS,
+        retry: 0
+      })
       const nextExplanation =
         response.status === 'unchanged' && cachedRecord
           ? cachedRecord.explanation
@@ -196,10 +200,21 @@ export function useMerapiReport() {
             syncedAtIso: cached.record.syncedAtIso,
             isStale: cached.isStale
           }
+          // Unblock startup immediately using valid local cache, then sync fresh data in background.
+          isInitialized.value = true
+          isLoading.value = false
+          isRefreshing.value = true
+          lastSyncAttemptMs.value = Date.now()
+          try {
+            await syncFromServer(cached.record, { isManual: false })
+          } finally {
+            isRefreshing.value = false
+          }
+          return
         }
 
         lastSyncAttemptMs.value = Date.now()
-        await syncFromServer(cached?.record ?? null, { isManual: false })
+        await syncFromServer(null, { isManual: false })
       } finally {
         isInitialized.value = true
         isLoading.value = false

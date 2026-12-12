@@ -26,6 +26,23 @@ function collectRuntimeAssetUrls(): string[] {
   return Array.from(urls)
 }
 
+async function cleanupDevServiceWorkers(): Promise<void> {
+  try {
+    if ('serviceWorker' in navigator) {
+      const registrations = await navigator.serviceWorker.getRegistrations()
+      await Promise.all(registrations.map((registration) => registration.unregister()))
+    }
+    if ('caches' in window) {
+      const keys = await caches.keys()
+      await Promise.all(
+        keys.filter((key) => key.startsWith('merapi-')).map((key) => caches.delete(key))
+      )
+    }
+  } catch {
+    // Non-fatal cleanup.
+  }
+}
+
 async function registerServiceWorker(): Promise<void> {
   if (!('serviceWorker' in navigator)) {
     return
@@ -67,6 +84,11 @@ export default defineNuxtPlugin(() => {
     deferredPrompt.value = null
     isInstalled.value = true
   })
+
+  if (import.meta.dev) {
+    cleanupDevServiceWorkers()
+    return
+  }
 
   if (document.readyState === 'complete') {
     registerServiceWorker()
