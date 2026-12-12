@@ -8,12 +8,6 @@ const props = defineProps<{
 const tts = useMerapiTts()
 const showFullOfficial = ref(false)
 
-const hasSimplifiedGuidance = computed(
-  () =>
-    props.bundle.explanation.guidance.source !== 'official-fallback' &&
-    props.bundle.explanation.guidance.points.length > 0
-)
-
 const pauseResumeLabel = computed(() =>
   tts.status.value === 'paused' ? 'Lanjutkan' : 'Jeda'
 )
@@ -22,6 +16,8 @@ const {
   statusClass,
   statusIcon,
   hasReporter,
+  hasHazardPotential,
+  hasSimplifiedGuidance,
   recommendationLines
 } = useOfficialReportPresentation(() => props.bundle)
 
@@ -168,12 +164,14 @@ defineExpose({
             {{ bundle.explanation.guidance.notice }}
           </div>
 
-          <h3 class="h6 fw-bold mb-1">
-            Potensi Bahaya
-          </h3>
-          <p class="official-verbatim-text mb-3">
-            {{ bundle.official.hazardPotential }}
-          </p>
+          <template v-if="hasHazardPotential">
+            <h3 class="h6 fw-bold mb-1">
+              Potensi Bahaya
+            </h3>
+            <p class="official-verbatim-text mb-3">
+              {{ bundle.official.hazardPotential }}
+            </p>
+          </template>
 
           <h3 class="h6 fw-bold mb-2">
             Rekomendasi
@@ -243,12 +241,14 @@ defineExpose({
           :class="{ show: showFullOfficial }"
         >
           <template v-if="hasSimplifiedGuidance">
-            <h3 class="h6 fw-bold mb-1">
-              Potensi Bahaya Resmi
-            </h3>
-            <p class="official-verbatim-text mb-3">
-              {{ bundle.official.hazardPotential }}
-            </p>
+            <template v-if="hasHazardPotential">
+              <h3 class="h6 fw-bold mb-1">
+                Potensi Bahaya Resmi
+              </h3>
+              <p class="official-verbatim-text mb-3">
+                {{ bundle.official.hazardPotential }}
+              </p>
+            </template>
 
             <h3 class="h6 fw-bold mb-2">
               Rekomendasi Resmi

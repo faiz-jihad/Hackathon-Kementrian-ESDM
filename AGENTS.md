@@ -6,33 +6,31 @@ Progressive Web App delivering official Mount Merapi volcanic activity reports f
 
 ## Tech Stack & Repository Layout
 
-- **Installed stack**: Nuxt `^4.7.1`, Vue `^3.5.46`, Vue Router `^5.5.3`, TypeScript (`tsconfig.json`), `npm` (`package-lock.json`), Bootstrap `~5.3.9`, Bootstrap Icons `^1.13.2`, Atkinson Hyperlegible Next (`@fontsource-variable/atkinson-hyperlegible-next` `^5.3.1`).
-- **Existing files**:
-  - `nuxt.config.ts` — Nuxt config, server-only `runtimeConfig` placeholders for MAGMA API, and ordered global CSS imports.
+- **Installed stack**: Nuxt `^4.7.1`, Vue `^3.5.46`, Vue Router `^5.5.3`, TypeScript (`tsconfig.json`), `npm` (`package-lock.json`), OpenAI SDK (`openai` `^7.74.0`), Bootstrap `~5.3.9`, Bootstrap Icons `^1.13.2`, Atkinson Hyperlegible Next (`@fontsource-variable/atkinson-hyperlegible-next` `^5.3.1`).
+- **Repository structure**:
+  - `nuxt.config.ts` — Nuxt config, server-only `runtimeConfig` placeholders for MAGMA/AI APIs, PWA manifest/service worker, and ordered global CSS imports.
   - `app/app.vue` — application entry point.
   - `app/assets/css/main.css` — Bootstrap CSS variable overrides (`'Atkinson Hyperlegible Next Variable'`, `1rem` base size, `1.6` line height).
-  - `app/plugins/bootstrap.client.ts` — client-only `bootstrap.bundle.min.js` loader.
+  - `app/plugins/` — client-only `bootstrap.bundle.min.js` and PWA service-worker loaders.
+  - `app/components/` & `app/composables/` — Deaf/Blind mode views, hazard map, TTS controller, accessibility mode state, and IndexedDB cache/sync helpers.
+  - `server/api/` — internal proxy routes for MAGMA report, WMS metadata/tiles, and anonymous telemetry.
+  - `server/utils/` — MAGMA schema normalization, AI guardrail validator, OpenAI-compatible AI simplifier, static fallback templates, structured external logger, telemetry, and WMS tile cache.
+  - `shared/` — shared TypeScript contracts (`shared/types/merapi.ts`), constants (`shared/constants/merapi.ts`), and bundled offline simulation data (`shared/data/simulation.ts`).
   - `public/` — static assets (`favicon.ico`, `robots.txt`).
-  - `.env.example` — placeholder environment variables for server-side MAGMA API access.
+  - `.env.example` — placeholder environment variables for server-side MAGMA, AI, and logging config.
   - `scripts/fetch-magma-token.mjs` — CLI helper to log in to MAGMA Open API v2 and persist the reusable Bearer token into `.env`.
-  - `tests/fetch-magma-token.test.mjs` — `node:test` unit and integration tests for `scripts/fetch-magma-token.mjs`.
-- **Planned integrations *(not yet implemented)***: Web App Manifest + Service Worker, IndexedDB, Web Speech API (`id-ID`), MAGMA Indonesia API, Gemini AI API.
-- **Planned directories *(not yet scaffolded)***:
-  - `server/api/` — internal proxy routes for external APIs.
-  - `server/utils/` — MAGMA schema normalization, AI guardrail validator, and static fallback templates.
-  - `app/components/` & `app/composables/` — Deaf/Blind mode views, TTS controller, and local cache helpers.
-  - `app/data/` — bundled offline simulation report JSON and pre-validated explanation templates.
+  - `tests/` — `node:test` suites covering MAGMA normalizer, AI guardrail/simplifier, report flow/TTS/cache validation, external logger, telemetry, WMS cache, and `scripts/fetch-magma-token.mjs`.
 
 ## Server Data Flow & AI Guardrails
 
 - **Server-only proxy**: Clients call `server/api/` exclusively; never call external APIs directly from the browser.
-- **Upstream timeouts**: Max 8s for MAGMA API; max 10s for Gemini AI API.
+- **Upstream timeouts**: Max 8s for MAGMA API; max 10s for AI simplification API (`AI_BASE_URL` OpenAI-compatible endpoint).
 - **MAGMA Open API v2** ([API documentation](https://documenter.getpostman.com/view/8106830/2sBY4Mu1rW)):
   - *Auth & credentials*: Login and all `/api/v2/**` calls must run server-side using `Authorization: Bearer <token>` obtained from `POST https://vsi.esdm.go.id/data/api/login/stakeholder?app_id=...&secret_key=...`. Store `app_id`, `secret_key`, and the reusable Bearer token in environment variables only (never in source code, public repos, or client bundles).
   - *Token reuse & login limit*: Tokens remain valid until the end of `expired_at` (`00:00 UTC` / `07:00 WIB` the next day). Successful logins are limited to 1 request/hour per `app_id` (failed attempts: 10/hour -> `429` with `Retry-After`); persist and reuse the token rather than logging in per request.
   - *Rate limits & caching*: `/api/v2/**` is limited to 60 requests/minute and 5,000 requests/day per `app_id` (resets `00:00 UTC` / `07:00 WIB`); honor `429` + `Retry-After` without tight retry loops. Cache responses server-side and never poll at intervals shorter than 3 seconds.
 - **Field isolation**:
-  - *Locked official fields (bypass AI, render verbatim)*: volcano name (`Gunung Merapi`), activity level/status, source (`MAGMA Indonesia — PVMBG`), and report timestamp (WIB). Verbatim PVMBG official hazard potential and recommendations are also preserved intact in the collapsible full official report panel and served directly as the Section 2 fallback.
+  - *Locked official fields (bypass AI, render verbatim)*: volcano name (`Gunung Merapi`), activity level/status, source (`MAGMA Indonesia, PVMBG`), and report timestamp (WIB). Verbatim PVMBG official hazard potential and recommendations are also preserved intact in the collapsible full official report panel and served directly as the Section 2 fallback.
   - *AI input*: two separated inputs for two non-overlapping sections: (1) `guidance` (simplifies official hazard potential and PVMBG recommendations without altering distances, river names, or compass sectors) and (2) `observations` (simplifies visual, climatology, and seismic narration and volcanology terms without repeating status or recommendations).
 - **Guardrail & fallback**:
   - AI must return structured JSON `{ "guidance": [...], "observations": [...] }` with 1–5 concise plain-Indonesian points per section (1–2 sentences each).
@@ -60,5 +58,5 @@ Progressive Web App delivering official Mount Merapi volcanic activity reports f
 - **Commands (`npm`)**: `npm install` (runs `postinstall`: `nuxt prepare`), `npm run dev`, `npm run build`, `npm run preview`, `npm run generate`, `npm run magma:gettoken`, `npm test`.
 - **Quality gates**: `npm test` (`node --test`) covers MAGMA normalizer, AI guardrail/simplifier, report flow/TTS/cache validation, external logger, telemetry, WMS cache, and `scripts/fetch-magma-token.mjs`; typecheck and lint/format are not yet configured (`TBD`).
 - **IDE tooling (optional)**: When connected and available, you may use the JetBrains WebStorm MCP server (`webstorm` / `mcp__webstorm__*`) for IDE diagnostics, code inspection, symbol navigation, refactoring, and formatting; fall back to standard workspace/CLI tools if unavailable.
-- **Environment**: Keep MAGMA (`MAGMA_API_BASE_URL`, `MAGMA_APP_ID`, `MAGMA_SECRET_KEY`, `MAGMA_API_TOKEN`, `MAGMA_API_TOKEN_EXPIRES_AT`) and AI (`AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`) server credentials in gitignored `.env`; document placeholder keys in `.env.example`.
+- **Environment**: Keep MAGMA (`MAGMA_API_BASE_URL`, `MAGMA_APP_ID`, `MAGMA_SECRET_KEY`, `MAGMA_API_TOKEN`, `MAGMA_API_TOKEN_EXPIRES_AT`), AI (`AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`, `AI_REASONING_EFFORT`), and logging (`LOG_LEVEL`, `LOG_FORMAT`) server config/credentials in gitignored `.env`; document placeholder keys in `.env.example`.
 - **Commit messages**: Follow [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) (`<type>[optional scope][!]: <description>`, imperative lowercase summary, no trailing period).

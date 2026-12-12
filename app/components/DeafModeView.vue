@@ -8,12 +8,6 @@ const props = defineProps<{
 
 const showFullOfficial = ref(false)
 
-const hasSimplifiedGuidance = computed(
-  () =>
-    props.bundle.explanation.guidance.source !== 'official-fallback' &&
-    props.bundle.explanation.guidance.points.length > 0
-)
-
 const POINT_ICON_MAP: Record<PointIcon, string> = {
   volcano: 'bi-triangle-fill',
   activity: 'bi-activity',
@@ -26,6 +20,8 @@ const {
   statusClass,
   statusIcon,
   hasReporter,
+  hasHazardPotential,
+  hasSimplifiedGuidance,
   recommendationLines
 } = useOfficialReportPresentation(() => props.bundle)
 
@@ -109,16 +105,18 @@ function getPointIconClass(icon: PointIcon): string {
             {{ bundle.explanation.guidance.notice }}
           </div>
 
-          <div class="mb-3">
-            <h3 class="h6 fw-bold text-uppercase text-secondary mb-1">
-              Potensi Bahaya
-            </h3>
-            <p class="mb-0 official-verbatim-text">
-              {{ bundle.official.hazardPotential }}
-            </p>
-          </div>
+          <template v-if="hasHazardPotential">
+            <div class="mb-3">
+              <h3 class="h6 fw-bold text-uppercase text-secondary mb-1">
+                Potensi Bahaya
+              </h3>
+              <p class="mb-0 official-verbatim-text">
+                {{ bundle.official.hazardPotential }}
+              </p>
+            </div>
 
-          <hr class="my-3">
+            <hr class="my-3">
+          </template>
 
           <div>
             <h3 class="h6 fw-bold text-uppercase text-secondary mb-2">
@@ -214,16 +212,18 @@ function getPointIconClass(icon: PointIcon): string {
       >
         <div class="card-body p-3 p-sm-4">
           <template v-if="hasSimplifiedGuidance">
-            <div class="mb-3">
-              <h3 class="h6 fw-bold text-uppercase text-secondary mb-1">
-                Potensi Bahaya Resmi
-              </h3>
-              <p class="mb-0 official-verbatim-text">
-                {{ bundle.official.hazardPotential }}
-              </p>
-            </div>
+            <template v-if="hasHazardPotential">
+              <div class="mb-3">
+                <h3 class="h6 fw-bold text-uppercase text-secondary mb-1">
+                  Potensi Bahaya Resmi
+                </h3>
+                <p class="mb-0 official-verbatim-text">
+                  {{ bundle.official.hazardPotential }}
+                </p>
+              </div>
 
-            <hr class="my-3">
+              <hr class="my-3">
+            </template>
 
             <div class="mb-3">
               <h3 class="h6 fw-bold text-uppercase text-secondary mb-2">

@@ -67,20 +67,27 @@ export default defineEventHandler(async (event): Promise<MerapiReportApiResponse
     }
   }
 
-  const explanation = await simplifyMerapiReport(official, {
-    baseUrl: process.env.AI_BASE_URL || String(config.aiBaseUrl || ''),
-    apiKey: process.env.AI_API_KEY || String(config.aiApiKey || ''),
-    model: process.env.AI_MODEL || String(config.aiModel || ''),
-    reasoningEffort:
-      process.env.AI_REASONING_EFFORT || String(config.aiReasoningEffort || '')
-  })
+  let aiCacheHit = false
+  const explanation = await simplifyMerapiReport(
+    official,
+    {
+      baseUrl: process.env.AI_BASE_URL || String(config.aiBaseUrl || ''),
+      apiKey: process.env.AI_API_KEY || String(config.aiApiKey || ''),
+      model: process.env.AI_MODEL || String(config.aiModel || ''),
+      reasoningEffort:
+        process.env.AI_REASONING_EFFORT || String(config.aiReasoningEffort || '')
+    },
+    {
+      onCacheHit: () => {
+        aiCacheHit = true
+      }
+    }
+  )
 
+  const isFullAiSuccess = explanation.source === 'ai' && explanation.guidance.source === 'ai'
   recordTelemetryEvent({
     type: 'ai_outcome',
-    outcome:
-      explanation.source === 'ai' && explanation.guidance.source === 'ai'
-        ? 'success'
-        : 'fallback'
+    outcome: aiCacheHit ? 'cacheHit' : isFullAiSuccess ? 'success' : 'fallback'
   })
 
   return {

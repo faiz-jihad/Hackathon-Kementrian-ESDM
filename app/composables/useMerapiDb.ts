@@ -1,4 +1,11 @@
-import type { OfficialMerapiReport, SimplifiedExplanation } from '../../shared/types/merapi'
+import type {
+  OfficialMerapiReport,
+  PointIcon,
+  SimplifiedExplanation,
+  SimplifiedPoint
+} from '../../shared/types/merapi'
+
+const ALLOWED_POINT_ICONS = new Set<PointIcon>(['volcano', 'activity', 'wind', 'shield', 'info'])
 
 const DB_NAME = 'inclusive-merapi-db'
 const DB_VERSION = 1
@@ -80,6 +87,21 @@ function openDatabase(): Promise<IDBDatabase> {
   })
 }
 
+function isValidSimplifiedPoint(value: unknown): value is SimplifiedPoint {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false
+  }
+  const point = value as Record<string, unknown>
+  return (
+    typeof point.icon === 'string' &&
+    ALLOWED_POINT_ICONS.has(point.icon as PointIcon) &&
+    typeof point.label === 'string' &&
+    point.label.trim().length > 0 &&
+    typeof point.text === 'string' &&
+    point.text.trim().length > 0
+  )
+}
+
 export function isValidCachedRecord(record: unknown): record is CachedReportRecord {
   if (!record || typeof record !== 'object') {
     return false
@@ -106,6 +128,16 @@ export function isValidCachedRecord(record: unknown): record is CachedReportReco
   if (explanation.reportId !== official.reportId) {
     return false
   }
+  if (
+    explanation.source !== 'ai' &&
+    explanation.source !== 'fallback-template' &&
+    explanation.source !== 'simulation-template'
+  ) {
+    return false
+  }
+  if (explanation.notice !== null && typeof explanation.notice !== 'string') {
+    return false
+  }
   const guidance = explanation.guidance
   if (!guidance || typeof guidance !== 'object') {
     return false
@@ -117,13 +149,20 @@ export function isValidCachedRecord(record: unknown): record is CachedReportReco
   ) {
     return false
   }
-  if (!Array.isArray(guidance.points)) {
+  if (guidance.notice !== null && typeof guidance.notice !== 'string') {
+    return false
+  }
+  if (!Array.isArray(guidance.points) || !guidance.points.every(isValidSimplifiedPoint)) {
     return false
   }
   if (guidance.source !== 'official-fallback' && guidance.points.length === 0) {
     return false
   }
-  if (!Array.isArray(explanation.points) || explanation.points.length === 0) {
+  if (
+    !Array.isArray(explanation.points) ||
+    explanation.points.length === 0 ||
+    !explanation.points.every(isValidSimplifiedPoint)
+  ) {
     return false
   }
   return true

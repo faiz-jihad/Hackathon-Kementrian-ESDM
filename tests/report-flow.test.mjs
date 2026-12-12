@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { EMPTY_OPTIONAL_TEXT } from '../shared/constants/merapi.ts'
 import { SIMULATION_MERAPI_BUNDLE } from '../shared/data/simulation.ts'
 import { isValidCachedRecord } from '../app/composables/useMerapiDb.ts'
 import { buildMerapiNarrationText } from '../app/composables/useMerapiTts.ts'
+import { hasSimplifiedGuidancePoints } from '../app/composables/useOfficialReportPresentation.ts'
 
 test('buildMerapiNarrationText reads unified flow without repeating raw official guidance when simplified guidance is active', () => {
   const narration = buildMerapiNarrationText(SIMULATION_MERAPI_BUNDLE)
@@ -20,14 +22,51 @@ test('buildMerapiNarrationText reads unified flow without repeating raw official
   assert.equal(narration.includes('Potensi bahaya resmi:'), false)
   assert.equal(narration.includes('Rekomendasi resmi PVMBG:'), false)
   assert.equal(narration.includes('Penjelasan bahasa sederhana:'), false)
+  assert.equal(narration.includes('..'), false)
 })
 
-test('buildMerapiNarrationText falls back to verbatim official hazard and recommendations when guidance uses official-fallback', () => {
-  const fallbackBundle = {
+test('buildMerapiNarrationText handles AI guidance, empty guidance fallback, observation notice, and clean punctuation', () => {
+  const aiBundle = {
     ...SIMULATION_MERAPI_BUNDLE,
     explanation: {
       ...SIMULATION_MERAPI_BUNDLE.explanation,
+      source: 'ai',
+      guidance: {
+        source: 'ai',
+        notice: null,
+        points: [
+          {
+            icon: 'shield',
+            label: 'Patuhi jarak aman:',
+            text: 'Jauhi sektor selatan sejauh 5 km'
+          }
+        ]
+      },
+      points: [
+        {
+          icon: 'volcano',
+          label: 'Asap kawah.',
+          text: 'Terlihat asap putih tipis'
+        }
+      ]
+    }
+  }
+  const aiNarration = buildMerapiNarrationText(aiBundle)
+  assert.ok(aiNarration.includes('Poin 1, Patuhi jarak aman. Jauhi sektor selatan sejauh 5 km.'))
+  assert.ok(aiNarration.includes('Poin 1, Asap kawah. Terlihat asap putih tipis.'))
+  assert.equal(aiNarration.includes('..'), false)
+
+  const fallbackBundle = {
+    ...SIMULATION_MERAPI_BUNDLE,
+    official: {
+      ...SIMULATION_MERAPI_BUNDLE.official,
+      hazardPotential: EMPTY_OPTIONAL_TEXT,
+      recommendations: '1. Jauhi puncak\n2. Siapkan masker.'
+    },
+    explanation: {
+      ...SIMULATION_MERAPI_BUNDLE.explanation,
       source: 'fallback-template',
+      notice: 'Ringkasan pengamatan terbaru belum tersedia.',
       guidance: {
         source: 'official-fallback',
         notice: 'Ringkasan bahasa sederhana belum tersedia.',
@@ -39,23 +78,46 @@ test('buildMerapiNarrationText falls back to verbatim official hazard and recomm
   const narration = buildMerapiNarrationText(fallbackBundle)
 
   const statusIdx = narration.indexOf('Status resmi saat ini:')
-  const hazardIdx = narration.indexOf('Potensi bahaya resmi:')
   const recIdx = narration.indexOf('Rekomendasi resmi PVMBG:')
   const observationIdx = narration.indexOf('Kondisi gunung hari ini:')
+  const noticeIdx = narration.indexOf('Ringkasan pengamatan terbaru belum tersedia.')
   const sourceIdx = narration.indexOf('Sumber data:')
 
   assert.ok(statusIdx >= 0)
-  assert.ok(hazardIdx > statusIdx)
-  assert.ok(recIdx > hazardIdx)
+  assert.ok(recIdx > statusIdx)
   assert.ok(observationIdx > recIdx)
-  assert.ok(sourceIdx > observationIdx)
+  assert.ok(noticeIdx > observationIdx)
+  assert.ok(sourceIdx > noticeIdx)
+  assert.equal(narration.includes('Potensi bahaya resmi:'), false)
+  assert.equal(narration.includes(EMPTY_OPTIONAL_TEXT), false)
+  assert.ok(narration.includes('1. Jauhi puncak. 2. Siapkan masker.'))
+  assert.equal(narration.includes('\n'), false)
+  assert.equal(narration.includes('..'), false)
   assert.equal(
     narration.includes('Bahaya dan langkah aman, ringkasan dari laporan resmi PVMBG:'),
     false
   )
 })
 
-test('isValidCachedRecord validates guidance schema and rejects legacy or incomplete records', () => {
+test('hasSimplifiedGuidancePoints reflects guidance source and non-empty points', () => {
+  assert.equal(hasSimplifiedGuidancePoints(SIMULATION_MERAPI_BUNDLE.explanation), true)
+  assert.equal(
+    hasSimplifiedGuidancePoints({
+      ...SIMULATION_MERAPI_BUNDLE.explanation,
+      guidance: { source: 'official-fallback', notice: null, points: [] }
+    }),
+    false
+  )
+  assert.equal(
+    hasSimplifiedGuidancePoints({
+      ...SIMULATION_MERAPI_BUNDLE.explanation,
+      guidance: { source: 'ai', notice: null, points: [] }
+    }),
+    false
+  )
+})
+
+test('isValidCachedRecord validates guidance schema, item shapes, and rejects legacy or malformed records', () => {
   const validAiRecord = {
     id: 'latest',
     official: SIMULATION_MERAPI_BUNDLE.official,
@@ -107,4 +169,48 @@ test('isValidCachedRecord validates guidance schema and rejects legacy or incomp
     }
   }
   assert.equal(isValidCachedRecord(emptyAiGuidanceRecord), false)
+
+  assert.equal(
+    isValidCachedRecord({
+      ...validAiRecord,
+      explanation: {
+        ...validAiRecord.explanation,
+        guidance: { source: 'ai', notice: null, points: [null] }
+      }
+    }),
+    false
+  )
+
+  assert.equal(
+    isValidCachedRecord({
+      ...validAiRecord,
+      explanation: {
+        ...validAiRecord.explanation,
+        points: [{ icon: 'invalid-icon', label: 'A', text: 'B' }]
+      }
+    }),
+    false
+  )
+
+  assert.equal(
+    isValidCachedRecord({
+      ...validAiRecord,
+      explanation: {
+        ...validAiRecord.explanation,
+        source: 'unknown-source'
+      }
+    }),
+    false
+  )
+
+  assert.equal(
+    isValidCachedRecord({
+      ...validAiRecord,
+      explanation: {
+        ...validAiRecord.explanation,
+        reportId: 'MER-OTHER-1234'
+      }
+    }),
+    false
+  )
 })

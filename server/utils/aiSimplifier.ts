@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import OpenAI from 'openai'
 import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions'
 import type { OfficialMerapiReport, SimplifiedExplanation } from '../../shared/types/merapi'
@@ -59,12 +60,27 @@ export interface AiChatClient {
 }
 
 export interface SimplifyOptions {
+  onCacheHit?: () => void
   createClient?: (opts: {
     baseURL: string
     apiKey: string
     timeout: number
     maxRetries: number
   }) => AiChatClient
+}
+
+function buildExplanationCacheKey(official: OfficialMerapiReport): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        official.reportId,
+        official.activityLevel,
+        official.hazardPotential,
+        official.recommendations,
+        official.technicalNarration.fullOfficialText
+      ])
+    )
+    .digest('hex')
 }
 
 function isValidAiBaseUrl(rawUrl: string): boolean {
@@ -116,8 +132,10 @@ export async function simplifyMerapiReport(
   config: AiSimplifierConfig,
   options: SimplifyOptions = {}
 ): Promise<SimplifiedExplanation> {
-  const cached = validatedExplanationCache.get(official.reportId)
+  const cacheKey = buildExplanationCacheKey(official)
+  const cached = validatedExplanationCache.get(cacheKey)
   if (cached) {
+    options.onCacheHit?.()
     logExternalEvent({
       level: 'debug',
       service: 'ai',
@@ -276,7 +294,7 @@ export async function simplifyMerapiReport(
           validatedExplanationCache.delete(oldestKey)
         }
       }
-      validatedExplanationCache.set(official.reportId, validExplanation)
+      validatedExplanationCache.set(cacheKey, validExplanation)
     }
 
     logExternalEvent({

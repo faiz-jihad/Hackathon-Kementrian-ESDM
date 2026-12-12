@@ -473,3 +473,207 @@ test('simplifyMerapiReport classifies timeouts, handles partial fallback without
   assert.equal(cachedResult.source, 'ai')
   assert.equal(cachedResult.guidance.source, 'ai')
 })
+
+test('stripJsonCodeFences handles unclosed fences linearly without ReDoS and rejects non-JSON fast', () => {
+  const adversarial = '```json' + ' '.repeat(3000) + 'x'
+  const startMs = Date.now()
+  const res = validateAiExplanation(adversarial, officialSample)
+  const elapsedMs = Date.now() - startMs
+
+  assert.equal(res.ok, false)
+  assert.ok(elapsedMs < 200, `Expected linear-time handling, took ${elapsedMs}ms`)
+})
+
+test('validateAiExplanation prioritizes hard safety violations in guidance over soft length/count failures', () => {
+  const softThenUnsafe = JSON.stringify({
+    guidance: [
+      {
+        icon: 'shield',
+        label: 'Terlalu panjang',
+        text: 'Kalimat pertama. Kalimat kedua. Kalimat ketiga.'
+      },
+      {
+        icon: 'shield',
+        label: 'Poin berbahaya <script>alert(1)</script>',
+        text: 'Area puncak sudah aman didekati oleh wisatawan.'
+      }
+    ],
+    observations: buildValidObservationPoints()
+  })
+  assert.equal(validateAiExplanation(softThenUnsafe, officialSample).ok, false)
+
+  const excessThenConflictingLevel = JSON.stringify({
+    guidance: [
+      ...Array.from({ length: 5 }, (_, idx) => ({
+        icon: 'shield',
+        label: `Poin ${idx + 1}`,
+        text: 'Kalimat singkat.'
+      })),
+      {
+        icon: 'shield',
+        label: 'Perubahan level',
+        text: 'Status turun menjadi Level I Normal hari ini.'
+      }
+    ],
+    observations: buildValidObservationPoints()
+  })
+  assert.equal(validateAiExplanation(excessThenConflictingLevel, officialSample).ok, false)
+})
+
+test('validateAiExplanation rejects unexpected top-level keys, fabricated rivers/directions, and compound-direction substitution', () => {
+  const unexpectedKey = JSON.stringify({
+    activity_level: 1,
+    guidance: buildValidGuidancePoints(),
+    observations: buildValidObservationPoints()
+  })
+  assert.equal(validateAiExplanation(unexpectedKey, officialSample).ok, false)
+
+  const fabricatedRiverAndDir = validateAiExplanation(
+    JSON.stringify({
+      guidance: [
+        {
+          icon: 'shield',
+          label: 'Zona bahaya',
+          text: 'Hindari selatan dan barat daya di Sungai Boyong, Bedog, Krasak, Bebeng sejauh 5–7 km, tenggara di Sungai Woro dan Gendol sejauh 3–5 km, radius 3 km, serta utara di Sungai Progo dan Kali Code.'
+        }
+      ],
+      observations: buildValidObservationPoints()
+    }),
+    officialSample
+  )
+  assert.equal(fabricatedRiverAndDir.ok, true)
+  if (fabricatedRiverAndDir.ok) {
+    assert.equal(fabricatedRiverAndDir.guidancePoints, null)
+  }
+
+  const baratOfficial = {
+    ...officialSample,
+    hazardPotential: 'Awan panas pada sektor barat meliputi Sungai Bebeng maksimal 5 km.',
+    recommendations: 'Jauhi Sungai Bebeng.'
+  }
+  const substitutedCompound = validateAiExplanation(
+    JSON.stringify({
+      guidance: [
+        {
+          icon: 'shield',
+          label: 'Hindari sektor',
+          text: 'Hindari sektor barat laut di Sungai Bebeng sejauh 5 km.'
+        }
+      ],
+      observations: buildValidObservationPoints()
+    }),
+    baratOfficial
+  )
+  assert.equal(substitutedCompound.ok, true)
+  if (substitutedCompound.ok) {
+    assert.equal(substitutedCompound.guidancePoints, null)
+  }
+})
+
+test('extractors and guardrail handle Indonesian abbreviations, units, and river/direction variants', () => {
+  assert.deepEqual(
+    extractCanonicalDistancesMeters(
+      'Ketinggian 2.968 m dpl, angin 10 m/s, radius 5 s/d 7 km, 5 sampai dengan 7 km, luncuran 1.500,5 meter'
+    ),
+    [1501, 5000, 7000]
+  )
+  assert.deepEqual(
+    extractRequiredRiverNames('meliputi sungai Boyong; Bedog, Krasak, atau Bebeng dan S. Putih, K. Kuning'),
+    ['bebeng', 'bedog', 'boyong', 'krasak', 'kuning', 'putih']
+  )
+  assert.deepEqual(
+    extractRequiredDirections('sektor selatan-baratdaya, baratlaut, dan timur-laut'),
+    ['barat daya', 'barat laut', 'selatan', 'timur laut']
+  )
+
+  const sdSentenceOk = validateAiExplanation(
+    JSON.stringify({
+      guidance: [
+        {
+          icon: 'shield',
+          label: 'Jauhi sungai dan radius bahaya',
+          text: 'Hindari sektor selatan hingga baratdaya di S. Boyong, Bedog, Krasak, K. Bebeng sejauh 5 s.d. 7 km serta tenggara di Sungai Woro dan Gendol sejauh 3 sampai dengan 5 km dan radius 3 km.'
+        }
+      ],
+      observations: buildValidObservationPoints()
+    }),
+    officialSample
+  )
+  assert.equal(sdSentenceOk.ok, true)
+  if (sdSentenceOk.ok) {
+    assert.ok(sdSentenceOk.guidancePoints !== null)
+  }
+})
+
+test('simplifyMerapiReport invalidates cache when hazardPotential changes for same reportId and invokes onCacheHit', async () => {
+  resetAiExplanationCacheForTesting()
+  const noHazardReport = {
+    ...officialSample,
+    hazardPotential: 'Tidak ada keterangan tambahan dari laporan resmi',
+    recommendations: 'Jauhi puncak gunung.'
+  }
+
+  let calls = 0
+  const clientFactory = () => ({
+    chat: {
+      completions: {
+        create: async () => {
+          calls += 1
+          return {
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    guidance:
+                      calls === 1
+                        ? [{ icon: 'shield', label: 'Jauhi puncak', text: 'Warga diminta menjauhi area puncak gunung.' }]
+                        : buildValidGuidancePoints(),
+                    observations: buildValidObservationPoints()
+                  })
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  })
+
+  const config = {
+    baseUrl: 'https://ai.example/v1',
+    apiKey: 'test-key',
+    model: 'test-model'
+  }
+
+  let hitCount = 0
+  await simplifyMerapiReport(noHazardReport, config, {
+    createClient: clientFactory,
+    onCacheHit: () => {
+      hitCount += 1
+    }
+  })
+  assert.equal(calls, 1)
+  assert.equal(hitCount, 0)
+
+  // Same input -> cache hit fires onCacheHit without calling AI client.
+  await simplifyMerapiReport(noHazardReport, config, {
+    createClient: clientFactory,
+    onCacheHit: () => {
+      hitCount += 1
+    }
+  })
+  assert.equal(calls, 1)
+  assert.equal(hitCount, 1)
+
+  // Same reportId but updated hazardPotential -> cache key differs, invokes AI client again.
+  const updatedResult = await simplifyMerapiReport(officialSample, config, {
+    createClient: clientFactory,
+    onCacheHit: () => {
+      hitCount += 1
+    }
+  })
+  assert.equal(calls, 2)
+  assert.equal(hitCount, 1)
+  assert.equal(updatedResult.guidance.source, 'ai')
+  assert.equal(updatedResult.guidance.points.length, 2)
+})

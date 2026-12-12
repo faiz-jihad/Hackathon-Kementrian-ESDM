@@ -1,4 +1,6 @@
+import { EMPTY_OPTIONAL_TEXT } from '../../shared/constants/merapi.ts'
 import type { MerapiReportBundle, SimplifiedPoint } from '../../shared/types/merapi'
+import { hasSimplifiedGuidancePoints } from './useOfficialReportPresentation.ts'
 
 export type TtsSpeed = 'normal' | 'slow'
 export type TtsStatus = 'idle' | 'playing' | 'paused'
@@ -6,34 +8,59 @@ export type TtsStatus = 'idle' | 'playing' | 'paused'
 const NO_ID_VOICE_MESSAGE =
   'Suara bahasa Indonesia tidak tersedia di perangkat ini. Pembacaan memakai suara bawaan perangkat.'
 
+function ensureSentenceEnding(text: string): string {
+  const trimmed = text.trim()
+  if (!trimmed) {
+    return ''
+  }
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`
+}
+
 function formatPointsNarration(points: SimplifiedPoint[]): string {
   return points
-    .map((point, index) => `Poin ${index + 1}, ${point.label}. ${point.text}`)
+    .map((point, index) => {
+      const cleanLabel = point.label.trim().replace(/[.:]+$/, '')
+      const cleanText = ensureSentenceEnding(point.text)
+      return `Poin ${index + 1}, ${cleanLabel}. ${cleanText}`
+    })
+    .join(' ')
+}
+
+function formatOfficialRecommendationSpeech(rawRecommendations: string): string {
+  return rawRecommendations
+    .split(/\r?\n/)
+    .map((line) => ensureSentenceEnding(line))
+    .filter(Boolean)
     .join(' ')
 }
 
 export function buildMerapiNarrationText(bundle: MerapiReportBundle): string {
   const { official, explanation } = bundle
-  const hasSimplifiedGuidance =
-    explanation.guidance.source !== 'official-fallback' &&
-    explanation.guidance.points.length > 0
+  const hasSimplifiedGuidance = hasSimplifiedGuidancePoints(explanation)
+
+  const hazardText = official.hazardPotential?.trim() ?? ''
+  const hasHazard = Boolean(hazardText && hazardText !== EMPTY_OPTIONAL_TEXT)
+  const recommendationsSpeech = formatOfficialRecommendationSpeech(official.recommendations)
 
   const sectionTwoNarration = hasSimplifiedGuidance
     ? [
         `Bahaya dan langkah aman, ringkasan dari laporan resmi PVMBG: ${formatPointsNarration(explanation.guidance.points)}`
       ]
     : [
-        `Potensi bahaya resmi: ${official.hazardPotential}.`,
-        `Rekomendasi resmi PVMBG: ${official.recommendations}.`
+        ...(hasHazard ? [`Potensi bahaya resmi: ${ensureSentenceEnding(hazardText)}`] : []),
+        ...(recommendationsSpeech ? [`Rekomendasi resmi PVMBG: ${recommendationsSpeech}`] : [])
       ]
 
+  const observationNotice = explanation.notice?.trim()
+    ? `${ensureSentenceEnding(explanation.notice)} `
+    : ''
   const observationNarration = formatPointsNarration(explanation.points)
 
   return [
     `${official.volcanoName}.`,
     `Status resmi saat ini: ${official.activityStatusLabel}.`,
     ...sectionTwoNarration,
-    `Kondisi gunung hari ini: ${observationNarration}`,
+    `Kondisi gunung hari ini: ${observationNotice}${observationNarration}`,
     `Sumber data: ${official.sourceLabel}. Waktu laporan: ${official.reportTimeWib}.`,
     official.disclaimer
   ].join(' ')
