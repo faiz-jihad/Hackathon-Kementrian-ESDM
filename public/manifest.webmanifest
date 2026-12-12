@@ -1,0 +1,31 @@
+{
+  "name": "Inclusive Merapi Assistant",
+  "short_name": "Merapi Inklusif",
+  "description": "Informasi resmi aktivitas Gunung Merapi dari MAGMA Indonesia (PVMBG) dalam bahasa sederhana untuk pengguna Tuli dan netra.",
+  "lang": "id",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0b3d91",
+  "background_color": "#f8fafc",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

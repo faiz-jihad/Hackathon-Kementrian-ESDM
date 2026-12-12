@@ -2,10 +2,61 @@
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: true },
+  app: {
+    head: {
+      htmlAttrs: {
+        lang: 'id'
+      },
+      title: 'Inclusive Merapi Assistant — Informasi Gunung Merapi Aksesibel',
+      meta: [
+        {
+          name: 'description',
+          content:
+            'Aplikasi Web Progresif (PWA) penyederhana informasi resmi aktivitas Gunung Merapi dari MAGMA Indonesia (PVMBG) untuk pengguna Tuli dan netra.'
+        },
+        {
+          name: 'theme-color',
+          content: '#0b3d91'
+        }
+      ],
+      link: [
+        {
+          rel: 'manifest',
+          href: '/manifest.webmanifest'
+        },
+        {
+          rel: 'icon',
+          type: 'image/png',
+          sizes: '192x192',
+          href: '/icons/icon-192.png'
+        },
+        {
+          rel: 'apple-touch-icon',
+          href: '/icons/icon-192.png'
+        }
+      ]
+    }
+  },
   runtimeConfig: {
     magmaApiBaseUrl: 'https://vsi.esdm.go.id/data/api',
     magmaApiToken: '',
-    magmaApiTokenExpiresAt: ''
+    magmaApiTokenExpiresAt: '',
+    aiBaseUrl: '',
+    aiApiKey: '',
+    aiModel: ''
+  },
+  routeRules: {
+    '/sw.js': {
+      headers: {
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        'Service-Worker-Allowed': '/'
+      }
+    },
+    '/manifest.webmanifest': {
+      headers: {
+        'Content-Type': 'application/manifest+json; charset=utf-8'
+      }
+    }
   },
   css: [
     'bootstrap/dist/css/bootstrap.min.css',
