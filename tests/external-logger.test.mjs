@@ -8,6 +8,7 @@ import {
 } from '../server/utils/aiSimplifier.ts'
 import {
   logExternalEvent,
+  resolveExternalLogLevel,
   sanitizeLogMeta,
   sanitizeUrlForLog,
   setExternalLogLevelForTesting,
@@ -22,6 +23,7 @@ import { getWmsTile, resetWmsCacheForTesting } from '../server/utils/wmsCache.ts
 test('externalLogger redacts sensitive keys, Bearer tokens, newlines, and circular objects', () => {
   const circular = { name: 'node' }
   circular.self = circular
+  const sharedSibling = { region: 'Merapi' }
 
   const cleaned = sanitizeLogMeta({
     apiKey: 'sk-secret-123',
@@ -31,6 +33,8 @@ test('externalLogger redacts sensitive keys, Bearer tokens, newlines, and circul
       secret_key: 'xyz',
       safe: 'Bearer abc123\nline2'
     },
+    first: sharedSibling,
+    second: sharedSibling,
     circular,
     event: 'user_supplied_field'
   })
@@ -40,16 +44,30 @@ test('externalLogger redacts sensitive keys, Bearer tokens, newlines, and circul
   assert.equal(cleaned.token, '[REDACTED]')
   assert.equal(cleaned.nested.secret_key, '[REDACTED]')
   assert.equal(cleaned.nested.safe, 'Bearer [REDACTED] line2')
+  assert.deepEqual(cleaned.first, { region: 'Merapi' })
+  assert.deepEqual(cleaned.second, { region: 'Merapi' })
   assert.equal(cleaned.circular.self, '[CIRCULAR]')
   assert.equal(cleaned.meta_event, 'user_supplied_field')
 })
 
 test('sanitizeUrlForLog removes sensitive query params and rejects invalid URLs', () => {
   const safe = sanitizeUrlForLog(
-    'https://vsi.esdm.go.id/data/api/login/stakeholder?app_id=uuid&secret_key=shh&layers=pmbgi:ga_rek'
+    'https://vsi.esdm.go.id/data/api/login/stakeholder?app_id=uuid&appId=u2&access_token=abc&secret_key=shh&layers=pmbgi:ga_rek'
   )
   assert.equal(safe, 'https://vsi.esdm.go.id/data/api/login/stakeholder?layers=pmbgi%3Aga_rek')
   assert.equal(sanitizeUrlForLog('not a url'), '[invalid-url]')
+
+  const prevLevel = process.env.LOG_LEVEL
+  try {
+    process.env.LOG_LEVEL = 'constructor'
+    assert.equal(resolveExternalLogLevel(), 'info')
+  } finally {
+    if (prevLevel === undefined) {
+      delete process.env.LOG_LEVEL
+    } else {
+      process.env.LOG_LEVEL = prevLevel
+    }
+  }
 })
 
 test('externalLogger respects level filtering and emits structured JSON records', () => {

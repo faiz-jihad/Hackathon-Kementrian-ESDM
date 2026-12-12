@@ -22,7 +22,11 @@ export interface FormattedExternalLog {
   [key: string]: unknown
 }
 
-export type ExternalLoggerSink = (level: ExternalLogLevel, serializedLine: string, entry: FormattedExternalLog) => void
+export type ExternalLoggerSink = (
+  level: ExternalLogLevel,
+  serializedLine: string,
+  entry: FormattedExternalLog
+) => void
 
 const LEVEL_PRIORITY: Record<ExternalLogConfigLevel, number> = {
   debug: 10,
@@ -32,16 +36,8 @@ const LEVEL_PRIORITY: Record<ExternalLogConfigLevel, number> = {
   silent: 100
 }
 
-const SENSITIVE_KEY_PATTERN = /token|secret|api[_-]?key|authorization|password|cookie/i
-const SENSITIVE_QUERY_KEYS = new Set([
-  'secret_key',
-  'app_id',
-  'token',
-  'api_key',
-  'apikey',
-  'key',
-  'authorization'
-])
+const SENSITIVE_KEY_PATTERN = /token|secret|api[_-]?key|authorization|password|cookie|app[_-]?id/i
+const SENSITIVE_QUERY_KEYS = new Set(['key', 'auth'])
 const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._\-~+/=]+/gi
 const CONTROL_NEWLINE_PATTERN = /[\r\n\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/g
 const MAX_SANITIZE_DEPTH = 4
@@ -72,7 +68,7 @@ export function resolveExternalLogLevel(): ExternalLogConfigLevel {
   }
   const raw = typeof process !== 'undefined' ? process.env?.LOG_LEVEL : undefined
   const cleaned = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
-  if (cleaned in LEVEL_PRIORITY) {
+  if (Object.hasOwn(LEVEL_PRIORITY, cleaned)) {
     return cleaned as ExternalLogConfigLevel
   }
   return 'info'
@@ -83,7 +79,7 @@ export function sanitizeUrlForLog(rawUrl: string): string {
     const parsed = new URL(rawUrl.trim())
     const keptParams = new URLSearchParams()
     for (const [k, v] of parsed.searchParams.entries()) {
-      if (!SENSITIVE_QUERY_KEYS.has(k.toLowerCase())) {
+      if (!SENSITIVE_KEY_PATTERN.test(k) && !SENSITIVE_QUERY_KEYS.has(k.toLowerCase())) {
         keptParams.append(k, sanitizeString(v))
       }
     }
@@ -101,7 +97,7 @@ function sanitizeString(value: string): string {
     .trim()
 }
 
-function sanitizeValue(value: unknown, seen: WeakSet<object>, depth: number): unknown {
+function sanitizeValue(value: unknown, activeAncestors: WeakSet<object>, depth: number): unknown {
   if (value === null || value === undefined) {
     return value
   }
@@ -121,22 +117,26 @@ function sanitizeValue(value: unknown, seen: WeakSet<object>, depth: number): un
     return '[TRUNCATED]'
   }
   if (typeof value === 'object') {
-    if (seen.has(value)) {
+    if (activeAncestors.has(value)) {
       return '[CIRCULAR]'
     }
-    seen.add(value)
-    if (Array.isArray(value)) {
-      return value.slice(0, 20).map((item) => sanitizeValue(item, seen, depth + 1))
-    }
-    const out: Record<string, unknown> = {}
-    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-      if (SENSITIVE_KEY_PATTERN.test(key)) {
-        out[key] = '[REDACTED]'
-      } else {
-        out[key] = sanitizeValue(val, seen, depth + 1)
+    activeAncestors.add(value)
+    try {
+      if (Array.isArray(value)) {
+        return value.slice(0, 20).map((item) => sanitizeValue(item, activeAncestors, depth + 1))
       }
+      const out: Record<string, unknown> = {}
+      for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+        if (SENSITIVE_KEY_PATTERN.test(key)) {
+          out[key] = '[REDACTED]'
+        } else {
+          out[key] = sanitizeValue(val, activeAncestors, depth + 1)
+        }
+      }
+      return out
+    } finally {
+      activeAncestors.delete(value)
     }
-    return out
   }
   return String(value)
 }
@@ -145,15 +145,15 @@ export function sanitizeLogMeta(meta?: Record<string, unknown>): Record<string, 
   if (!meta || typeof meta !== 'object') {
     return {}
   }
-  const seen = new WeakSet<object>()
-  seen.add(meta)
+  const activeAncestors = new WeakSet<object>()
+  activeAncestors.add(meta)
   const sanitized: Record<string, unknown> = {}
   for (const [key, val] of Object.entries(meta)) {
     const safeKey = RESERVED_LOG_FIELDS.has(key) ? `meta_${key}` : key
     if (SENSITIVE_KEY_PATTERN.test(key)) {
       sanitized[safeKey] = '[REDACTED]'
     } else {
-      sanitized[safeKey] = sanitizeValue(val, seen, 1)
+      sanitized[safeKey] = sanitizeValue(val, activeAncestors, 1)
     }
   }
   return sanitized
@@ -167,40 +167,44 @@ export function createExternalTimer(): { elapsedMs: () => number } {
 }
 
 export function logExternalEvent(entry: ExternalLogEntry): void {
-  const configuredLevel = resolveExternalLogLevel()
-  if (LEVEL_PRIORITY[entry.level] < LEVEL_PRIORITY[configuredLevel]) {
-    return
-  }
+  try {
+    const configuredLevel = resolveExternalLogLevel()
+    if (LEVEL_PRIORITY[entry.level] < LEVEL_PRIORITY[configuredLevel]) {
+      return
+    }
 
-  const formatted: FormattedExternalLog = {
-    timestamp: new Date().toISOString(),
-    level: entry.level,
-    scope: 'external',
-    service: entry.service,
-    event: sanitizeString(entry.event),
-    ...(typeof entry.durationMs === 'number' ? { durationMs: entry.durationMs } : {}),
-    ...(typeof entry.status === 'number' ? { status: entry.status } : {}),
-    ...sanitizeLogMeta(entry.meta)
-  }
+    const formatted: FormattedExternalLog = {
+      timestamp: new Date().toISOString(),
+      level: entry.level,
+      scope: 'external',
+      service: entry.service,
+      event: sanitizeString(entry.event),
+      ...(typeof entry.durationMs === 'number' ? { durationMs: entry.durationMs } : {}),
+      ...(typeof entry.status === 'number' ? { status: entry.status } : {}),
+      ...sanitizeLogMeta(entry.meta)
+    }
 
-  const serialized = JSON.stringify(formatted)
-  if (customSink) {
-    customSink(entry.level, serialized, formatted)
-    return
-  }
+    const serialized = JSON.stringify(formatted)
+    if (customSink) {
+      customSink(entry.level, serialized, formatted)
+      return
+    }
 
-  switch (entry.level) {
-    case 'debug':
-      console.debug(serialized)
-      break
-    case 'info':
-      console.info(serialized)
-      break
-    case 'warn':
-      console.warn(serialized)
-      break
-    case 'error':
-      console.error(serialized)
-      break
+    switch (entry.level) {
+      case 'debug':
+        console.debug(serialized)
+        break
+      case 'info':
+        console.info(serialized)
+        break
+      case 'warn':
+        console.warn(serialized)
+        break
+      case 'error':
+        console.error(serialized)
+        break
+    }
+  } catch {
+    // Logging must never disrupt primary MAGMA/AI/WMS operations.
   }
 }
