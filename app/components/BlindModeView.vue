@@ -8,9 +8,39 @@ const props = defineProps<{
 const tts = useMerapiTts()
 const showFullOfficial = ref(false)
 
-const pauseResumeLabel = computed(() =>
-  tts.status.value === 'paused' ? 'Lanjutkan' : 'Jeda'
-)
+const primaryButtonLabel = computed(() => {
+  switch (tts.status.value) {
+    case 'loading':
+      return 'Menyiapkan Audio...'
+    case 'playing':
+      return 'Jeda'
+    case 'paused':
+      return 'Lanjutkan'
+    default:
+      return 'Putar Ringkasan'
+  }
+})
+
+const primaryButtonAriaLabel = computed(() => {
+  switch (tts.status.value) {
+    case 'loading':
+      return 'Menyiapkan audio ringkasan laporan'
+    case 'playing':
+      return 'Jeda pembacaan laporan'
+    case 'paused':
+      return 'Lanjutkan pembacaan laporan'
+    default:
+      return 'Putar ringkasan laporan'
+  }
+})
+
+function handlePrimaryPlaybackClick(): void {
+  if (tts.status.value === 'playing' || tts.status.value === 'paused') {
+    tts.togglePauseResume()
+    return
+  }
+  tts.play(props.bundle)
+}
 
 const {
   statusClass,
@@ -66,38 +96,28 @@ defineExpose({
             class="btn btn-primary touch-target fw-semibold"
             :disabled="!tts.isSupported.value || tts.status.value === 'loading'"
             :aria-busy="tts.status.value === 'loading'"
-            aria-label="Putar ringkasan laporan"
-            @click="tts.play(props.bundle)"
+            :aria-label="primaryButtonAriaLabel"
+            @click="handlePrimaryPlaybackClick"
           >
             <span
               v-if="tts.status.value === 'loading'"
               class="spinner-border spinner-border-sm me-2"
               aria-hidden="true"
             />
-            <i v-else class="bi bi-play-fill me-1" aria-hidden="true" />
-            <span>{{ tts.status.value === 'loading' ? 'Menyiapkan Audio...' : 'Putar Ringkasan' }}</span>
-          </button>
-
-          <button
-            type="button"
-            class="btn btn-outline-primary touch-target fw-semibold"
-            :disabled="!tts.isSupported.value || tts.status.value === 'idle' || tts.status.value === 'loading'"
-            :aria-label="tts.status.value === 'paused' ? 'Lanjutkan pembacaan' : 'Jeda pembacaan'"
-            @click="tts.togglePauseResume()"
-          >
             <i
+              v-else
               class="bi me-1"
-              :class="tts.status.value === 'paused' ? 'bi-play-circle' : 'bi-pause-fill'"
+              :class="tts.status.value === 'playing' ? 'bi-pause-fill' : 'bi-play-fill'"
               aria-hidden="true"
             />
-            <span>{{ pauseResumeLabel }}</span>
+            <span>{{ primaryButtonLabel }}</span>
           </button>
 
           <button
             type="button"
             class="btn btn-outline-dark touch-target fw-semibold"
-            :disabled="!tts.isSupported.value || tts.status.value === 'loading'"
-            aria-label="Ulangi dari awal"
+            :disabled="!tts.isSupported.value || tts.status.value === 'loading' || (!tts.hasStartedPlayback.value && tts.status.value === 'idle')"
+            aria-label="Ulangi pembacaan dari awal"
             @click="tts.replay(props.bundle)"
           >
             <i class="bi bi-arrow-counterclockwise me-1" aria-hidden="true" />

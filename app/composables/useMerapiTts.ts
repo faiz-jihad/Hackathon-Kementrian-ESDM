@@ -126,6 +126,7 @@ export function useMerapiTts() {
   const indonesianVoices = ref<TtsVoiceOption[]>([])
   const selectedVoiceURI = ref('')
   const activeEngine = ref<TtsEngine>(null)
+  const hasStartedPlayback = ref(false)
   const status = ref<TtsStatus>('idle')
   const speed = ref<TtsSpeed>('normal')
   const statusMessage = ref('')
@@ -264,8 +265,12 @@ export function useMerapiTts() {
     if (hasSpeechSynthesis()) {
       window.speechSynthesis.cancel()
     }
+    hasStartedPlayback.value = false
     activeEngine.value = null
     status.value = 'idle'
+    if (isSupported.value) {
+      statusMessage.value = ''
+    }
   }
 
   async function fetchEdgeAudioBuffer(
@@ -491,6 +496,7 @@ export function useMerapiTts() {
     }
 
     activeEngine.value = 'web-speech'
+    hasStartedPlayback.value = true
     status.value = 'playing'
     window.speechSynthesis.speak(utterance)
   }
@@ -534,8 +540,7 @@ export function useMerapiTts() {
     activeReportId = bundle.official.reportId
     activeBundle = bundle
     retriedLocalFallbackForChunk = false
-    statusMessage.value =
-      announcement ?? 'Sedang membacakan ringkasan laporan Gunung Merapi.'
+    statusMessage.value = announcement ?? ''
 
     speakChunkAt(0, generation)
   }
@@ -557,6 +562,7 @@ export function useMerapiTts() {
     const objectUrl = URL.createObjectURL(blob)
     const audio = new Audio(objectUrl)
     audio.preload = 'auto'
+    audio.volume = 0.85
     audio.playbackRate = speed.value === 'slow' ? 0.82 : 1.0
 
     audioElement = audio
@@ -566,6 +572,7 @@ export function useMerapiTts() {
     activeReportId = params.bundle.official.reportId
     activeBundle = params.bundle
     activeEngine.value = 'edge-audio'
+    hasStartedPlayback.value = true
     status.value = 'playing'
     statusMessage.value = params.announcement
 
@@ -666,7 +673,7 @@ export function useMerapiTts() {
         bundle,
         textHash,
         generation,
-        announcement: 'Sedang membacakan ringkasan laporan Gunung Merapi.'
+        announcement: ''
       })
       return
     }
@@ -691,7 +698,7 @@ export function useMerapiTts() {
           bundle,
           textHash,
           generation,
-          announcement: 'Sedang membacakan ringkasan laporan Gunung Merapi.'
+          announcement: ''
         })
         return
       }
@@ -718,7 +725,7 @@ export function useMerapiTts() {
         bundle,
         textHash,
         generation,
-        announcement: 'Sedang membacakan ringkasan laporan Gunung Merapi.'
+        announcement: ''
       })
       return
     }
@@ -767,7 +774,7 @@ export function useMerapiTts() {
         bundle,
         textHash,
         generation,
-        announcement: 'Sedang membacakan ringkasan laporan Gunung Merapi.'
+        announcement: ''
       })
     } finally {
       if (activeFetchController === controller) {
@@ -811,7 +818,7 @@ export function useMerapiTts() {
       if (status.value === 'paused') {
         audioElement.playbackRate = speed.value === 'slow' ? 0.82 : 1.0
         status.value = 'playing'
-        statusMessage.value = 'Melanjutkan pembacaan ringkasan laporan.'
+        statusMessage.value = ''
         void audioElement.play().catch(() => {
           if (activeBundle) {
             startWebSpeechFallback(activeBundle, PRIMARY_UNAVAILABLE_FALLBACK_MESSAGE)
@@ -836,20 +843,20 @@ export function useMerapiTts() {
       if (window.speechSynthesis.paused) {
         window.speechSynthesis.resume()
         status.value = 'playing'
-        statusMessage.value = 'Melanjutkan pembacaan ringkasan laporan.'
+        statusMessage.value = ''
         return
       }
 
       if (activeChunks.length > 0) {
         const generation = ++playbackGeneration
         window.speechSynthesis.cancel()
-        statusMessage.value = 'Melanjutkan pembacaan ringkasan laporan.'
+        statusMessage.value = ''
         speakChunkAt(currentChunkIndex, generation)
         return
       }
 
       if (activeBundle) {
-        startWebSpeechFallback(activeBundle, 'Melanjutkan pembacaan ringkasan laporan.')
+        startWebSpeechFallback(activeBundle, '')
         return
       }
 
@@ -873,8 +880,9 @@ export function useMerapiTts() {
       audioElement.currentTime = 0
       audioElement.playbackRate = speed.value === 'slow' ? 0.82 : 1.0
       activeEngine.value = 'edge-audio'
+      hasStartedPlayback.value = true
       status.value = 'playing'
-      statusMessage.value = 'Mengulang pembacaan ringkasan laporan Gunung Merapi.'
+      statusMessage.value = ''
       void audioElement.play().catch(() => {
         void startHybridPlayback(bundle)
       })
@@ -963,6 +971,7 @@ export function useMerapiTts() {
     indonesianVoices,
     selectedVoiceURI,
     activeEngine,
+    hasStartedPlayback,
     status,
     speed,
     statusMessage,
