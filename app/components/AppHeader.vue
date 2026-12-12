@@ -6,7 +6,6 @@ const props = defineProps<{
   mode: AccessibilityMode
   isLoading: boolean
   isRefreshing: boolean
-  isOnline: boolean
 }>()
 
 const emit = defineEmits<{
@@ -54,11 +53,6 @@ async function handleInstall(): Promise<void> {
             type="button"
             class="btn btn-outline-primary touch-target fw-semibold"
             :disabled="isLoading || isRefreshing"
-            :aria-label="
-              isOnline
-                ? 'Perbarui laporan Gunung Merapi terbaru dari server'
-                : 'Perbarui laporan (perangkat sedang offline)'
-            "
             @click="emit('refresh')"
           >
             <i
@@ -72,7 +66,7 @@ async function handleInstall(): Promise<void> {
           <button
             type="button"
             class="btn btn-primary touch-target fw-semibold"
-            aria-label="Buka halaman pilihan mode aksesibilitas (Mode Tuli atau Mode Netra)"
+            aria-label="Ganti mode tampilan (Tuli atau Netra)"
             @click="emit('openModePicker')"
           >
             <i class="bi bi-arrow-left-right me-1" aria-hidden="true" />
@@ -83,7 +77,7 @@ async function handleInstall(): Promise<void> {
             v-if="deferredPrompt && !isInstalled"
             type="button"
             class="btn btn-dark touch-target fw-semibold"
-            aria-label="Pasang aplikasi Inclusive Merapi Assistant ke layar beranda"
+            aria-label="Pasang aplikasi ke layar beranda"
             @click="handleInstall"
           >
             <i class="bi bi-download me-1" aria-hidden="true" />

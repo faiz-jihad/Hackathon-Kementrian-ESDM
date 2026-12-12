@@ -126,7 +126,17 @@ test('buildStaticFallbackExplanation provides valid templates for levels 1 to 4'
     assert.equal(fallback.source, 'fallback-template')
     assert.equal(fallback.reportId, report.reportId)
     assert.ok(fallback.points.length >= 3 && fallback.points.length <= 5)
+    assert.ok(typeof fallback.notice === 'string' && fallback.notice.length > 0)
+    assert.equal(validateAiExplanation(JSON.stringify({ points: fallback.points }), report).ok, true)
   }
+})
+
+test('SIMULATION_MERAPI_BUNDLE explanation passes AI guardrail validation', () => {
+  const result = validateAiExplanation(
+    JSON.stringify({ points: SIMULATION_MERAPI_BUNDLE.explanation.points }),
+    SIMULATION_MERAPI_BUNDLE.official
+  )
+  assert.equal(result.ok, true)
 })
 
 test('simplifyMerapiReport falls back safely when AI config is missing', async () => {

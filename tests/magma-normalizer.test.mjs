@@ -60,6 +60,15 @@ test('normalizeMagmaVarItem preserves official fields verbatim and formats WIB t
   assert.equal(report.reportTimeWib, '12 Desember 2026, 00:00–06:00 WIB')
   assert.equal(report.sourceLabel, 'MAGMA Indonesia, PVMBG')
   assert.equal(report.technicalNarration.climatology, 'Cuaca cerah, suhu 19.0-24.0°C.')
+  assert.match(report.technicalNarration.fullOfficialText, /^Pengamatan Visual:/m)
+  assert.match(
+    report.technicalNarration.fullOfficialText,
+    /^Keterangan Visual Lainnya: Guguran lava 3 kali ke barat daya\.$/m
+  )
+  assert.match(report.technicalNarration.fullOfficialText, /^Klimatologi:/m)
+  assert.match(report.technicalNarration.fullOfficialText, /^Pengamatan Kegempaan:/m)
+  assert.doesNotMatch(report.technicalNarration.fullOfficialText, /Waktu Laporan:/)
+  assert.doesNotMatch(report.technicalNarration.fullOfficialText, /Rekomendasi Resmi PVMBG:/)
 })
 
 test('normalizeMagmaVarItem uses explicit fallback label when optional fields are empty', () => {
@@ -72,6 +81,7 @@ test('normalizeMagmaVarItem uses explicit fallback label when optional fields ar
   assert.equal(report.hazardPotential, EMPTY_OPTIONAL_TEXT)
   assert.equal(report.technicalNarration.visualOther, EMPTY_OPTIONAL_TEXT)
   assert.equal(report.technicalNarration.climatology, EMPTY_OPTIONAL_TEXT)
+  assert.doesNotMatch(report.technicalNarration.fullOfficialText, /Keterangan Visual Lainnya:/)
 })
 
 test('normalizeMagmaVarItem rejects incomplete reports missing required official fields', () => {

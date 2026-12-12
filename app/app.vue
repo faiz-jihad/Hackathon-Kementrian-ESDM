@@ -54,8 +54,8 @@ async function handleSelectMode(selected: AccessibilityMode): Promise<void> {
   isModePickerOpen.value = false
   liveAnnouncement.value =
     selected === 'netra'
-      ? 'Mode Netra dipilih. Menampilkan laporan Gunung Merapi dengan kontrol audio manual.'
-      : 'Mode Tuli dipilih. Menampilkan laporan Gunung Merapi dalam poin ringkas dan ikon.'
+      ? 'Mode Netra dipilih.'
+      : 'Mode Tuli dipilih.'
   await focusMainContent()
 }
 
@@ -101,12 +101,11 @@ onMounted(() => {
         :mode="mode"
         :is-loading="isLoading"
         :is-refreshing="isRefreshing"
-        :is-online="isOnline"
         @open-mode-picker="handleOpenModePicker"
         @refresh="refreshReport"
       />
 
-      <main id="main-content" class="container app-shell pt-3 flex-grow-1" tabindex="-1">
+      <main id="main-content" class="container app-shell py-3 flex-grow-1" tabindex="-1">
         <ConnectionBanner
           :bundle="bundle"
           :is-online="isOnline"
@@ -129,9 +128,6 @@ onMounted(() => {
       </main>
 
       <footer class="container app-shell border-top py-3 small text-secondary">
-        <p class="mb-1 fw-semibold text-dark">
-          Sumber informasi: {{ bundle.official.sourceLabel }} · Waktu laporan: {{ bundle.official.reportTimeWib }}
-        </p>
         <p class="mb-0">
           {{ bundle.official.disclaimer }}
         </p>

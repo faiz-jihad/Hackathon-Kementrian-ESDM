@@ -1,3 +1,4 @@
+import { EMPTY_OPTIONAL_TEXT } from '../../shared/constants/merapi.ts'
 import type { ActivityLevel, OfficialMerapiReport } from '../../shared/types/merapi'
 import {
   createExternalTimer,
@@ -13,7 +14,7 @@ export const MIN_POLL_COOLDOWN_MS = 3000
 export const SERVER_REPORT_CACHE_TTL_MS = 60_000
 export const LOCATION_CACHE_TTL_MS = 24 * 60 * 60 * 1000
 export const STALE_REPORT_MS = 24 * 60 * 60 * 1000
-export const EMPTY_OPTIONAL_TEXT = 'Tidak ada keterangan tambahan dari laporan resmi'
+export { EMPTY_OPTIONAL_TEXT }
 export const SOURCE_LABEL = 'MAGMA Indonesia, PVMBG'
 export const DISCLAIMER_TEXT = 'Aplikasi ini bukan kanal peringatan resmi PVMBG.'
 
@@ -340,22 +341,18 @@ export function normalizeMagmaVarItem(rawItem: unknown, locationRemark?: string 
     ? decodeSafeHtmlEntities(locationRemark)
     : EMPTY_OPTIONAL_TEXT
 
+  // Status, report time, and recommendations are rendered as separate locked fields,
+  // so this text only carries the observation sections to avoid repeating them.
   const fullOfficialText = [
-    `${volcanoName} — ${activityStatusLabel}`,
-    `Waktu Laporan: ${reportTimeWib}`,
-    '',
     'Pengamatan Visual:',
     visualText,
-    `Keterangan Visual Lainnya: ${visualOtherText}`,
+    ...(visualOtherText === EMPTY_OPTIONAL_TEXT ? [] : [`Keterangan Visual Lainnya: ${visualOtherText}`]),
     '',
     'Klimatologi:',
     climatologyText,
     '',
     'Pengamatan Kegempaan:',
-    ...seismicityList.map((entry) => `- ${entry}`),
-    '',
-    'Rekomendasi Resmi PVMBG:',
-    recommendations
+    ...seismicityList.map((entry) => `- ${entry}`)
   ].join('\n')
 
   return {

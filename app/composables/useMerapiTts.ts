@@ -3,6 +3,9 @@ import type { MerapiReportBundle } from '../../shared/types/merapi'
 export type TtsSpeed = 'normal' | 'slow'
 export type TtsStatus = 'idle' | 'playing' | 'paused'
 
+const NO_ID_VOICE_MESSAGE =
+  'Suara bahasa Indonesia tidak tersedia di perangkat ini. Pembacaan memakai suara bawaan perangkat.'
+
 export function buildMerapiNarrationText(bundle: MerapiReportBundle): string {
   const { official, explanation } = bundle
   const pointsNarration = explanation.points
@@ -35,7 +38,7 @@ export function useMerapiTts() {
       isSupported.value = false
       hasIndonesianVoice.value = false
       statusMessage.value =
-        'Suara TTS bawaan tidak tersedia di peramban ini. Anda tetap dapat membaca seluruh laporan menggunakan screen reader.'
+        'Pembacaan suara tidak tersedia di peramban ini. Gunakan screen reader untuk membaca laporan.'
       return
     }
 
@@ -54,10 +57,11 @@ export function useMerapiTts() {
     }
 
     if (voices.length > 0 && !idVoice) {
-      statusMessage.value =
-        'Paket suara bahasa Indonesia (id-ID) tidak ditemukan di perangkat ini. Pemutaran TTS akan memakai suara bawaan atau gunakan screen reader perangkat.'
-    } else if (!statusMessage.value) {
-      statusMessage.value = 'Audio siap diputar secara manual saat Anda menekan tombol Putar Ringkasan.'
+      if (!statusMessage.value) {
+        statusMessage.value = NO_ID_VOICE_MESSAGE
+      }
+    } else if (idVoice && statusMessage.value === NO_ID_VOICE_MESSAGE) {
+      statusMessage.value = ''
     }
   }
 
@@ -72,7 +76,7 @@ export function useMerapiTts() {
   function speakBundle(bundle: MerapiReportBundle): void {
     if (!import.meta.client || !('speechSynthesis' in window)) {
       statusMessage.value =
-        'Suara TTS bawaan tidak didukung di peramban ini. Silakan baca melalui screen reader.'
+        'Pembacaan suara tidak tersedia di peramban ini. Gunakan screen reader untuk membaca laporan.'
       return
     }
 
@@ -131,7 +135,7 @@ export function useMerapiTts() {
       }
       status.value = 'idle'
       statusMessage.value =
-        'Pembacaan audio tidak dapat dimulai. Anda dapat tetap menggunakan screen reader perangkat.'
+        'Pembacaan suara gagal dimulai. Gunakan screen reader untuk membaca laporan.'
     }
 
     status.value = 'playing'
@@ -166,6 +170,9 @@ export function useMerapiTts() {
   }
 
   function setSpeed(nextSpeed: TtsSpeed, currentBundle?: MerapiReportBundle): void {
+    if (!isSupported.value) {
+      return
+    }
     speed.value = nextSpeed
     if (status.value !== 'idle' && currentBundle) {
       speakBundle(currentBundle)

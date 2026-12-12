@@ -9,7 +9,7 @@ const TEMPLATE_POINTS_BY_LEVEL: Record<ActivityLevel, SimplifiedPoint[]> = {
   1: [
     {
       icon: 'volcano',
-      label: 'Kondisi gunung stabil (Level I Normal)',
+      label: 'Kondisi gunung stabil',
       text: 'Aktivitas Gunung Merapi berada pada tingkat dasar tanpa tanda peningkatan letusan yang membahayakan.'
     },
     {
@@ -26,7 +26,7 @@ const TEMPLATE_POINTS_BY_LEVEL: Record<ActivityLevel, SimplifiedPoint[]> = {
   2: [
     {
       icon: 'volcano',
-      label: 'Aktivitas mulai meningkat (Level II Waspada)',
+      label: 'Aktivitas mulai meningkat',
       text: 'Terjadi peningkatan gejala aktivitas di Gunung Merapi dibandingkan kondisi normalnya.'
     },
     {
@@ -36,14 +36,14 @@ const TEMPLATE_POINTS_BY_LEVEL: Record<ActivityLevel, SimplifiedPoint[]> = {
     },
     {
       icon: 'shield',
-      label: 'Patuhi batas jarak aman PVMBG',
-      text: 'Ikuti jarak aman dan imbauan resmi PVMBG yang tercantum pada bagian rekomendasi di halaman ini.'
+      label: 'Kenali jalur evakuasi',
+      text: 'Pastikan Anda tahu jalur evakuasi dan titik kumpul di desa jika status gunung naik.'
     }
   ],
   3: [
     {
       icon: 'volcano',
-      label: 'Aktivitas tinggi (Level III Siaga)',
+      label: 'Aktivitas tinggi',
       text: 'Gunung Merapi sedang aktif sehingga guguran lava atau awan panas dapat terjadi menuju lembah sungai tertentu.'
     },
     {
@@ -55,17 +55,12 @@ const TEMPLATE_POINTS_BY_LEVEL: Record<ActivityLevel, SimplifiedPoint[]> = {
       icon: 'wind',
       label: 'Siapkan perlindungan abu vulkanik',
       text: 'Simpan masker pelindung pernapasan serta kacamata jika sewaktu-waktu terjadi hujan abu di sekitar tempat tinggal.'
-    },
-    {
-      icon: 'shield',
-      label: 'Jauhi zona bahaya resmi PVMBG',
-      text: 'Jangan beraktivitas di dalam radius dan alur sungai rawan bahaya yang ditetapkan oleh PVMBG.'
     }
   ],
   4: [
     {
       icon: 'volcano',
-      label: 'Aktivitas sangat kritis (Level IV Awas)',
+      label: 'Aktivitas sangat kritis',
       text: 'Gunung Merapi berada pada status tertinggi dengan ancaman erupsi besar yang dapat segera terjadi.'
     },
     {
@@ -90,7 +85,7 @@ export function buildStaticFallbackExplanation(
     source: 'fallback-template',
     fallbackReason: reason,
     notice:
-      'Ringkasan otomatis AI sementara tidak tersedia. Menampilkan penjelasan cadangan sesuai status resmi PVMBG.',
+      'Ringkasan laporan terbaru belum tersedia. Berikut penjelasan umum sesuai status gunung saat ini.',
     points: TEMPLATE_POINTS_BY_LEVEL[official.activityLevel].map((point) => ({ ...point })),
     generatedAtIso: new Date().toISOString()
   }

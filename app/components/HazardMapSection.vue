@@ -12,10 +12,27 @@ const meta = ref<WmsMetaResponse | null>(null)
 const selectedLayer = ref<WmsLayerKey>('pmbgi:KRB_GA_2023_KSP')
 const failedTileKeys = ref<Record<string, true>>({})
 const failedTileCount = computed(() => Object.keys(failedTileKeys.value).length)
-
-const activeLayerOption = computed(() =>
-  meta.value?.layers.find((layer) => layer.key === selectedLayer.value) ?? null
-)
+const mapStatusAnnouncement = computed(() => {
+  if (!isExpanded.value) {
+    return ''
+  }
+  if (!props.isOnline) {
+    return 'Peta hanya bisa dimuat saat ada koneksi internet.'
+  }
+  if (isLoadingMeta.value) {
+    return 'Memuat peta...'
+  }
+  if (metaError.value) {
+    return metaError.value
+  }
+  if (meta.value?.isExpired) {
+    return 'Data peta sudah terlalu lama sehingga tidak ditampilkan.'
+  }
+  if (failedTileCount.value > 0) {
+    return 'Sebagian peta gagal dimuat.'
+  }
+  return ''
+})
 
 const activeLegendItems = computed(() => {
   if (selectedLayer.value === 'pmbgi:KRB_GA_2023_KSP') {
@@ -65,7 +82,7 @@ const tiles = computed(() => {
 
 async function loadMeta(): Promise<void> {
   if (!props.isOnline) {
-    metaError.value = 'Peta zona bahaya WMS hanya dapat dimuat saat koneksi internet aktif.'
+    metaError.value = 'Peta hanya bisa dimuat saat ada koneksi internet.'
     return
   }
 
@@ -76,7 +93,7 @@ async function loadMeta(): Promise<void> {
   try {
     meta.value = await $fetch<WmsMetaResponse>('/api/merapi/wms/meta')
   } catch {
-    metaError.value = 'Gagal memuat metadata peta WMS dari server.'
+    metaError.value = 'Peta gagal dimuat.'
   } finally {
     isLoadingMeta.value = false
   }
@@ -112,7 +129,11 @@ watch(
 </script>
 
 <template>
-  <section class="card border-2 mb-4" aria-labelledby="heading-peta-krb">
+  <section class="card mb-4" aria-labelledby="heading-peta-krb">
+    <div class="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
+      {{ mapStatusAnnouncement }}
+    </div>
+
     <div class="card-header bg-white p-0">
       <h2 id="heading-peta-krb" class="h5 mb-0">
         <button
@@ -124,7 +145,7 @@ watch(
         >
           <span>
             <i class="bi bi-map-fill text-primary me-2" aria-hidden="true" />
-            Peta KRB &amp; Zona Rekomendasi Gunung Merapi (Opsional)
+            Peta Kawasan Rawan Bencana Gunung Merapi
           </span>
           <i
             class="bi"
@@ -140,43 +161,43 @@ watch(
       class="collapse"
       :class="{ show: isExpanded }"
     >
-      <div class="card-body">
-        <div v-if="!isOnline" class="alert alert-warning border mb-0 text-dark" role="status">
+      <div class="card-body p-3 p-sm-4">
+        <div v-if="!isOnline" class="alert alert-warning mb-0 text-dark">
           <i class="bi bi-wifi-off me-2" aria-hidden="true" />
-          Peta tile WMS tidak tersedia saat offline. Silakan mengacu pada kolom Potensi Bahaya Resmi dan Rekomendasi PVMBG di atas.
+          Peta hanya bisa dimuat saat ada koneksi internet.
         </div>
 
-        <div v-else-if="isLoadingMeta" class="py-3 text-secondary" role="status">
+        <div v-else-if="isLoadingMeta" class="py-3 text-secondary">
           <i class="bi bi-hourglass-split me-2" aria-hidden="true" />
-          Memuat informasi peta KRB Merapi...
+          Memuat peta...
         </div>
 
-        <div v-else-if="metaError" class="alert alert-secondary border mb-0 text-dark" role="status">
+        <div v-else-if="metaError" class="alert alert-secondary mb-0 text-dark">
           <p class="mb-2">
             {{ metaError }}
           </p>
           <button
             type="button"
-            class="btn btn-outline-primary btn-sm touch-target fw-semibold"
+            class="btn btn-outline-primary touch-target fw-semibold"
             @click="loadMeta"
           >
             <i class="bi bi-arrow-clockwise me-1" aria-hidden="true" />
-            Coba Muat Ulang Peta
+            Coba Lagi
           </button>
         </div>
 
         <div v-else-if="meta">
-          <div v-if="meta.isExpired" class="alert alert-danger border mb-3 text-dark" role="status">
+          <div v-if="meta.isExpired" class="alert alert-danger mb-3 text-dark">
             <p class="mb-2">
-              Cache tile peta sudah kedaluwarsa dan tidak ditampilkan sebagai data terkini.
+              Data peta sudah terlalu lama sehingga tidak ditampilkan.
             </p>
             <button
               type="button"
-              class="btn btn-outline-dark btn-sm touch-target fw-semibold"
+              class="btn btn-outline-dark touch-target fw-semibold"
               @click="loadMeta"
             >
               <i class="bi bi-arrow-clockwise me-1" aria-hidden="true" />
-              Muat Ulang Metadata Peta
+              Muat Ulang Peta
             </button>
           </div>
 
@@ -195,23 +216,18 @@ watch(
               </button>
             </div>
 
-            <p v-if="activeLayerOption" class="small text-secondary mb-2">
-              {{ activeLayerOption.description }}
-            </p>
-
             <div
               v-if="failedTileCount > 0"
-              class="alert alert-warning border mb-3 small text-dark"
-              role="status"
+              class="alert alert-warning mb-3 small text-dark"
             >
-              Sebagian tile peta ({{ failedTileCount }}) gagal dimuat dari layanan WMS MAGMA.
+              Sebagian peta gagal dimuat.
             </div>
 
             <div class="wms-grid-viewport mb-2">
               <div
                 class="wms-tile-grid mx-auto"
                 role="img"
-                :aria-label="`Grid peta ${selectedLayer === 'pmbgi:KRB_GA_2023_KSP' ? 'Kawasan Rawan Bencana' : 'Zona Rekomendasi'} Gunung Merapi berpusat di Puncak Merapi pada zoom ${meta.zoom}`"
+                :aria-label="`Peta ${selectedLayer === 'pmbgi:KRB_GA_2023_KSP' ? 'Kawasan Rawan Bencana' : 'Zona Rekomendasi'} Gunung Merapi dengan puncak di tengah peta`"
               >
                 <img
                   v-for="tile in tiles"
@@ -232,14 +248,14 @@ watch(
             </div>
 
             <p class="small text-secondary text-center mb-3">
-              Pusat penanda biru: Puncak Gunung Merapi (7,542° LS, 110,442° BT · Zoom {{ meta.zoom }} · Utara di atas)
+              Lingkaran biru di tengah adalah puncak Gunung Merapi. Arah utara di bagian atas peta.
             </p>
 
             <div class="border rounded bg-light p-3 mb-3">
               <h3 class="h6 fw-bold mb-2">
-                Legenda Peta ({{ activeLayerOption?.label || selectedLayer }})
+                Keterangan Warna
               </h3>
-              <ul class="list-unstyled d-grid gap-2 mb-0 small">
+              <ul class="list-unstyled d-grid gap-2 mb-0">
                 <li
                   v-for="item in activeLegendItems"
                   :key="item.label"
@@ -258,13 +274,8 @@ watch(
             </div>
           </template>
 
-          <p class="small text-secondary mb-1">
-            <strong>Sumber Peta:</strong> {{ meta.sourceLabel }}
-            <span v-if="meta.lastUpdatedWib"> · Diperbarui: {{ meta.lastUpdatedWib }}</span>
-            <span v-else> · Cache tile server 24 jam (zoom {{ meta.zoom }}, 5×5 tile)</span>
-          </p>
           <p class="small text-secondary mb-0">
-            {{ meta.disclaimer }}
+            Sumber peta: {{ meta.sourceLabel }}
           </p>
         </div>
       </div>

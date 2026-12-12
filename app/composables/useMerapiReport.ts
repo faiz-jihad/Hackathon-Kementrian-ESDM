@@ -40,6 +40,17 @@ export function useMerapiReport() {
   const listenersBound = useState<boolean>('ima-network-listeners-bound', () => false)
 
   let inFlightInitPromise: Promise<void> | null = null
+  let announcementToken = 0
+
+  function announce(message: string): void {
+    const token = ++announcementToken
+    liveAnnouncement.value = ''
+    nextTick(() => {
+      if (token === announcementToken) {
+        liveAnnouncement.value = message
+      }
+    })
+  }
 
   function bindNetworkListeners(): void {
     if (!import.meta.client || listenersBound.value) {
@@ -50,8 +61,8 @@ export function useMerapiReport() {
 
     window.addEventListener('online', () => {
       isOnline.value = true
-      liveAnnouncement.value =
-        'Koneksi internet kembali aktif. Anda dapat menekan tombol Perbarui Laporan.'
+      lastErrorNotice.value = null
+      announce('Koneksi internet kembali aktif. Anda dapat menekan tombol Perbarui Laporan.')
     })
 
     window.addEventListener('offline', () => {
@@ -63,8 +74,7 @@ export function useMerapiReport() {
           isStale: isRecordStale(bundle.value.official)
         }
       }
-      liveAnnouncement.value =
-        'Koneksi internet terputus. Aplikasi beralih ke mode offline menggunakan data tersimpan.'
+      announce('Koneksi internet terputus. Aplikasi beralih ke mode offline menggunakan data tersimpan.')
     })
   }
 
@@ -115,22 +125,21 @@ export function useMerapiReport() {
       sendConnectionTelemetry('online')
 
       if (options.isManual) {
-        liveAnnouncement.value = `Laporan terbaru Gunung Merapi berhasil dimuat (${response.official.reportTimeWib}).`
+        announce(`Laporan terbaru Gunung Merapi berhasil dimuat (${response.official.reportTimeWib}).`)
       }
       return true
     } catch {
       const hasValidLiveReport =
-        bundle.value.origin === 'online' &&
+        bundle.value.origin !== 'offline-simulation' &&
         bundle.value.official.reportId !== SIMULATION_MERAPI_BUNDLE.official.reportId
 
       if (hasValidLiveReport) {
         bundle.value = {
           ...bundle.value,
-          origin: navigator.onLine ? 'online' : 'offline-cache',
+          origin: 'offline-cache',
           isStale: isRecordStale(bundle.value.official)
         }
-        lastErrorNotice.value =
-          'Pembaruan langsung dari server MAGMA belum berhasil. Tetap menampilkan laporan resmi yang sudah dimuat.'
+        lastErrorNotice.value = 'Pembaruan gagal. Tetap menampilkan laporan terakhir yang dimuat.'
         sendConnectionTelemetry(navigator.onLine ? 'online' : 'offline-cache')
       } else if (cachedRecord) {
         bundle.value = {
@@ -140,18 +149,16 @@ export function useMerapiReport() {
           syncedAtIso: cachedRecord.syncedAtIso,
           isStale: isRecordStale(cachedRecord.official)
         }
-        lastErrorNotice.value =
-          'Pembaruan langsung dari server MAGMA belum berhasil. Menampilkan laporan valid tersimpan terakhir.'
+        lastErrorNotice.value = 'Laporan terbaru gagal dimuat. Menampilkan laporan tersimpan terakhir.'
         sendConnectionTelemetry('offline-cache')
       } else {
         bundle.value = { ...SIMULATION_MERAPI_BUNDLE }
-        lastErrorNotice.value =
-          'Server MAGMA belum dapat dijangkau dan belum ada cache lokal. Menampilkan data simulasi offline.'
+        lastErrorNotice.value = 'Laporan terbaru gagal dimuat. Menampilkan contoh data simulasi.'
         sendConnectionTelemetry('offline-simulation')
       }
 
-      if (options.isManual) {
-        liveAnnouncement.value = lastErrorNotice.value
+      if (options.isManual && lastErrorNotice.value) {
+        announce(lastErrorNotice.value)
       }
       return false
     }
@@ -232,16 +239,15 @@ export function useMerapiReport() {
 
     if (!navigator.onLine) {
       isOnline.value = false
-      const msg =
-        'Perangkat masih offline. Aplikasi tetap menampilkan data terakhir tanpa menghapus tampilan.'
+      const msg = 'Perangkat sedang offline. Laporan terakhir tetap ditampilkan.'
       lastErrorNotice.value = msg
-      liveAnnouncement.value = msg
+      announce(msg)
       return
     }
 
     const nowMs = Date.now()
     if (nowMs - lastSyncAttemptMs.value < MIN_REFRESH_INTERVAL_MS) {
-      liveAnnouncement.value = 'Mohon tunggu beberapa detik sebelum memperbarui laporan kembali.'
+      announce('Mohon tunggu beberapa detik sebelum memperbarui laporan kembali.')
       return
     }
 

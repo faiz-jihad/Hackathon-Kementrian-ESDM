@@ -94,7 +94,8 @@ export function isValidCachedRecord(record: unknown): record is CachedReportReco
     !official.volcanoName ||
     !official.activityStatusLabel ||
     !official.hazardPotential ||
-    !official.recommendations ||
+    typeof official.recommendations !== 'string' ||
+    !official.recommendations.trim() ||
     !official.sourceLabel ||
     !official.reportTimeWib ||
     !official.reportPublishedAtIso ||

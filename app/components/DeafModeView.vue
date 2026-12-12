@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ActivityLevel, MerapiReportBundle, PointIcon } from '../../shared/types/merapi'
+import type { MerapiReportBundle, PointIcon } from '../../shared/types/merapi'
 
 const props = defineProps<{
   bundle: MerapiReportBundle
@@ -7,14 +7,6 @@ const props = defineProps<{
 }>()
 
 const showFullOfficial = ref(false)
-const EMPTY_REPORTER_SENTINEL = 'Tidak ada keterangan tambahan dari laporan resmi'
-
-const LEVEL_ICON: Record<ActivityLevel, string> = {
-  1: 'bi-check-circle-fill',
-  2: 'bi-exclamation-circle-fill',
-  3: 'bi-exclamation-triangle-fill',
-  4: 'bi-shield-fill-exclamation'
-}
 
 const POINT_ICON_MAP: Record<PointIcon, string> = {
   volcano: 'bi-triangle-fill',
@@ -24,13 +16,12 @@ const POINT_ICON_MAP: Record<PointIcon, string> = {
   info: 'bi-info-circle-fill'
 }
 
-const statusClass = computed(() => `merapi-level-${props.bundle.official.activityLevel}`)
-const statusIcon = computed(() => LEVEL_ICON[props.bundle.official.activityLevel])
-const reporterLabel = computed(() =>
-  props.bundle.official.reporter === EMPTY_REPORTER_SENTINEL
-    ? 'Petugas penyusun laporan tidak tercantum pada laporan resmi.'
-    : `Petugas penyusun laporan: ${props.bundle.official.reporter}`
-)
+const {
+  statusClass,
+  statusIcon,
+  hasReporter,
+  recommendationLines
+} = useOfficialReportPresentation(() => props.bundle)
 
 function getPointIconClass(icon: PointIcon): string {
   return POINT_ICON_MAP[icon] ?? 'bi-info-circle-fill'
@@ -40,61 +31,30 @@ function getPointIconClass(icon: PointIcon): string {
 <template>
   <div class="pb-2">
     <section
-      class="rounded-3 p-4 mb-4 shadow-sm"
+      class="card p-3 p-sm-4 mb-4 shadow-sm"
       :class="statusClass"
       aria-labelledby="heading-status-merapi"
     >
-      <p class="small text-uppercase fw-bold mb-1">
-        Status Resmi PVMBG
-      </p>
-      <h1 id="heading-status-merapi" class="h2 fw-bold mb-3 d-flex flex-wrap align-items-center gap-2">
-        <span>{{ bundle.official.volcanoName }}</span>
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <h1 id="heading-status-merapi" class="h2 fw-bold mb-0">
+          {{ bundle.official.volcanoName }}
+        </h1>
         <span class="badge bg-light text-dark fs-6 px-3 py-2 d-inline-flex align-items-center gap-2">
           <i class="bi" :class="statusIcon" aria-hidden="true" />
           <span>{{ bundle.official.activityStatusLabel }}</span>
         </span>
-      </h1>
-      <p class="mb-1 fw-semibold">
-        <i class="bi bi-clock-fill me-2" aria-hidden="true" />
-        Waktu Laporan: {{ bundle.official.reportTimeWib }}
-      </p>
-      <p class="mb-0 small">
-        <i class="bi bi-building-check me-2" aria-hidden="true" />
-        Sumber Resmi: {{ bundle.official.sourceLabel }}
-      </p>
-    </section>
+      </div>
 
-    <section class="card border-2 border-dark mb-4 shadow-sm" aria-labelledby="heading-rekomendasi-resmi">
-      <div class="card-body p-4">
-        <h2 id="heading-rekomendasi-resmi" class="h4 fw-bold mb-3 d-flex align-items-center gap-2">
-          <i class="bi bi-shield-fill-check text-primary" aria-hidden="true" />
-          <span>Potensi Bahaya &amp; Rekomendasi Resmi PVMBG</span>
-        </h2>
-
-        <div class="mb-3">
-          <h3 class="h6 fw-bold text-uppercase text-secondary mb-1">
-            Potensi Bahaya Resmi
-          </h3>
-          <p class="mb-0 official-verbatim-text">
-            {{ bundle.official.hazardPotential }}
-          </p>
-        </div>
-
-        <hr class="my-3">
-
-        <div>
-          <h3 class="h6 fw-bold text-uppercase text-secondary mb-1">
-            Rekomendasi Resmi PVMBG
-          </h3>
-          <p class="mb-0 official-verbatim-text">
-            {{ bundle.official.recommendations }}
-          </p>
-        </div>
+      <div class="status-hero-meta">
+        <p class="mb-0 fw-semibold">
+          <i class="bi bi-clock-fill me-2" aria-hidden="true" />
+          Waktu Laporan: {{ bundle.official.reportTimeWib }}
+        </p>
       </div>
     </section>
 
-    <section class="card border-2 mb-4 shadow-sm" aria-labelledby="heading-ringkasan-sederhana">
-      <div class="card-body p-4">
+    <section class="card mb-4 shadow-sm" aria-labelledby="heading-ringkasan-sederhana">
+      <div class="card-body p-3 p-sm-4">
         <h2 id="heading-ringkasan-sederhana" class="h4 fw-bold mb-3 d-flex align-items-center gap-2">
           <i class="bi bi-chat-square-text-fill text-primary" aria-hidden="true" />
           <span>Penjelasan Bahasa Sederhana</span>
@@ -102,7 +62,7 @@ function getPointIconClass(icon: PointIcon): string {
 
         <div
           v-if="bundle.explanation.notice"
-          class="alert alert-info border mb-3 text-dark"
+          class="alert alert-info mb-3 text-dark"
           role="status"
         >
           <i class="bi bi-info-circle-fill me-2" aria-hidden="true" />
@@ -118,7 +78,7 @@ function getPointIconClass(icon: PointIcon): string {
             <div class="d-flex align-items-start gap-3">
               <span
                 class="d-inline-flex align-items-center justify-content-center rounded-circle bg-primary text-white flex-shrink-0 mt-1"
-                style="width: 40px; height: 40px"
+                style="width: 44px; height: 44px"
                 aria-hidden="true"
               >
                 <i class="bi fs-5" :class="getPointIconClass(point.icon)" />
@@ -137,7 +97,44 @@ function getPointIconClass(icon: PointIcon): string {
       </div>
     </section>
 
-    <section class="card border-2 mb-4" aria-labelledby="heading-teks-resmi">
+    <section class="card mb-4 shadow-sm" aria-labelledby="heading-rekomendasi-resmi">
+      <div class="card-body p-3 p-sm-4">
+        <h2 id="heading-rekomendasi-resmi" class="h4 fw-bold mb-3 d-flex align-items-center gap-2">
+          <i class="bi bi-shield-fill-check text-primary" aria-hidden="true" />
+          <span>Potensi Bahaya &amp; Rekomendasi Resmi PVMBG</span>
+        </h2>
+
+        <div class="mb-3">
+          <h3 class="h6 fw-bold text-uppercase text-secondary mb-1">
+            Potensi Bahaya
+          </h3>
+          <p class="mb-0 official-verbatim-text">
+            {{ bundle.official.hazardPotential }}
+          </p>
+        </div>
+
+        <hr class="my-3">
+
+        <div>
+          <h3 class="h6 fw-bold text-uppercase text-secondary mb-2">
+            Rekomendasi
+          </h3>
+          <div class="d-grid gap-2 official-verbatim-text">
+            <p
+              v-for="(line, index) in recommendationLines"
+              :key="`${bundle.official.reportId}-rec-${index}`"
+              class="mb-0"
+            >
+              {{ line }}
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <HazardMapSection :is-online="isOnline" />
+
+    <section class="card mb-4" aria-labelledby="heading-teks-resmi">
       <div class="card-header bg-white p-0">
         <h2 id="heading-teks-resmi" class="h5 mb-0">
           <button
@@ -149,7 +146,7 @@ function getPointIconClass(icon: PointIcon): string {
           >
             <span>
               <i class="bi bi-file-earmark-text-fill text-primary me-2" aria-hidden="true" />
-              Lihat Teks Laporan Resmi Lengkap
+              Detail Pengamatan Resmi
             </span>
             <i
               class="bi"
@@ -165,15 +162,13 @@ function getPointIconClass(icon: PointIcon): string {
         class="collapse"
         :class="{ show: showFullOfficial }"
       >
-        <div class="card-body">
-          <p class="small text-secondary mb-2">
-            {{ reporterLabel }}
+        <div class="card-body p-3 p-sm-4">
+          <p v-if="hasReporter" class="small text-secondary mb-2">
+            Disusun oleh: {{ bundle.official.reporter }}
           </p>
           <pre class="official-verbatim-text bg-light p-3 rounded border mb-0">{{ bundle.official.technicalNarration.fullOfficialText }}</pre>
         </div>
       </div>
     </section>
-
-    <HazardMapSection :is-online="isOnline" />
   </div>
 </template>

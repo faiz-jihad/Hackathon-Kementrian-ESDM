@@ -37,11 +37,9 @@ export const SIMULATION_MERAPI_BUNDLE: MerapiReportBundle = {
         '2 kali gempa Vulkanik Dangkal dengan amplitudo 25–40 mm dan lama gempa 10–15 detik.'
       ],
       fullOfficialText: [
-        'Gunung Merapi — Level III (Siaga)',
-        'Periode Laporan: 12 Desember 2026, 00:00–06:00 WIB (Data Simulasi Offline)',
-        '',
         'Pengamatan Visual:',
-        'Gunung api terlihat jelas hingga tertutup kabut 0-III. Teramati asap kawah utama berwarna putih dengan intensitas sedang, tinggi sekitar 50 meter dari puncak. Teramati guguran lava ke arah barat daya (Kali Bebeng) sebanyak 4 kali dengan jarak luncur maksimum 1.500 meter.',
+        'Gunung api terlihat jelas hingga tertutup kabut 0-III. Teramati asap kawah utama berwarna putih dengan intensitas sedang, tinggi sekitar 50 meter dari puncak.',
+        'Keterangan Visual Lainnya: Teramati guguran lava ke arah barat daya (Kali Bebeng) sebanyak 4 kali dengan jarak luncur maksimum 1.500 meter.',
         '',
         'Klimatologi:',
         'Cuaca cerah hingga berawan, angin tenang hingga lemah ke arah barat. Suhu udara sekitar 18–24°C.',
@@ -49,13 +47,7 @@ export const SIMULATION_MERAPI_BUNDLE: MerapiReportBundle = {
         'Pengamatan Kegempaan:',
         '- 18 kali gempa Guguran dengan amplitudo 3–28 mm dan lama gempa 25–110 detik.',
         '- 7 kali gempa Fase Banyak/Hybrid dengan amplitudo 3–14 mm dan lama gempa 6–12 detik.',
-        '- 2 kali gempa Vulkanik Dangkal dengan amplitudo 25–40 mm dan lama gempa 10–15 detik.',
-        '',
-        'Rekomendasi Resmi PVMBG:',
-        '1. Masyarakat agar tidak melakukan kegiatan apapun di daerah potensi bahaya.',
-        '2. Masyarakat agar mewaspadai bahaya lahar dan awan panas guguran (APG) terutama saat terjadi hujan di seputar Gunung Merapi.',
-        '3. Masyarakat agar mengantisipasi gangguan akibat abu vulkanik dari erupsi Gunung Merapi.',
-        '4. Jika terjadi perubahan aktivitas yang signifikan, maka tingkat aktivitas Gunung Merapi akan segera ditinjau kembali.'
+        '- 2 kali gempa Vulkanik Dangkal dengan amplitudo 25–40 mm dan lama gempa 10–15 detik.'
       ].join('\n')
     }
   },
@@ -63,8 +55,7 @@ export const SIMULATION_MERAPI_BUNDLE: MerapiReportBundle = {
     reportId: SIMULATION_REPORT_ID,
     source: 'simulation-template',
     fallbackReason: null,
-    notice:
-      'Ini adalah contoh data simulasi bawaan karena perangkat belum memiliki simpanan laporan resmi dan sedang offline.',
+    notice: null,
     generatedAtIso: '2026-12-12T06:00:00+07:00',
     points: [
       {

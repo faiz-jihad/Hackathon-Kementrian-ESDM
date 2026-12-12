@@ -9,39 +9,40 @@ const props = defineProps<{
   lastErrorNotice: string | null
 }>()
 
-const bannerConfig = computed(() => {
+const bannerConfig = computed<{ variant: string; icon: string; title: string; detail?: string }>(() => {
   if (props.bundle.origin === 'online') {
     return {
-      variant: 'alert-success border-success',
+      variant: 'alert-success',
       icon: 'bi-wifi',
-      title: 'Data Resmi Terkini (Online)',
-      detail: `Laporan PVMBG: ${props.bundle.official.reportTimeWib}`
+      title: 'Online — Laporan Terbaru'
     }
   }
 
   if (props.bundle.origin === 'offline-cache') {
     if (props.isOnline && props.isRefreshing) {
       return {
-        variant: 'alert-info border-info',
+        variant: 'alert-info',
         icon: 'bi-arrow-repeat',
-        title: 'Menampilkan Data Tersimpan — Memeriksa Pembaruan Terbaru...',
-        detail: `Data laporan tersimpan: ${props.bundle.official.reportTimeWib}`
+        title: 'Menampilkan Laporan Tersimpan — Memeriksa Pembaruan...'
       }
     }
 
     return {
-      variant: 'alert-warning border-warning',
+      variant: 'alert-warning',
       icon: 'bi-hdd-fill',
-      title: 'Mode Offline — Menampilkan Data Tersimpan Terakhir',
-      detail: `Data laporan diambil untuk periode ${props.bundle.official.reportTimeWib}.`
+      title: props.isOnline
+        ? 'Menampilkan Laporan Tersimpan'
+        : 'Offline — Menampilkan Laporan Tersimpan'
     }
   }
 
   return {
-    variant: 'alert-info border-info',
+    variant: 'alert-info',
     icon: 'bi-info-square-fill',
-    title: 'Mode Simulasi Offline — Ini adalah contoh data untuk demonstrasi atau kondisi awal tanpa cache',
-    detail: 'Data bukan laporan langsung dari server. Tekan Perbarui Laporan saat koneksi internet tersedia.'
+    title: 'Contoh Data — Bukan Laporan Asli',
+    detail: props.isOnline
+      ? 'Belum ada laporan tersimpan di perangkat ini. Tekan Perbarui Laporan beberapa saat lagi.'
+      : 'Belum ada laporan tersimpan di perangkat ini. Sambungkan internet, lalu tekan Perbarui Laporan.'
   }
 })
 </script>
@@ -53,16 +54,20 @@ const bannerConfig = computed(() => {
     </div>
 
     <div
-      class="alert border border-2 d-flex align-items-start gap-2 mb-2 text-dark"
-      :class="bannerConfig.variant"
+      class="alert d-flex gap-2 py-2 px-3 mb-2 text-dark"
+      :class="[bannerConfig.variant, bannerConfig.detail ? 'align-items-start' : 'align-items-center']"
       role="status"
     >
-      <i class="bi fs-5 mt-1 flex-shrink-0" :class="bannerConfig.icon" aria-hidden="true" />
+      <i
+        class="bi flex-shrink-0"
+        :class="[bannerConfig.icon, bannerConfig.detail ? 'fs-5 mt-1' : '']"
+        aria-hidden="true"
+      />
       <div>
-        <p class="fw-bold mb-1">
+        <p class="fw-bold" :class="bannerConfig.detail ? 'mb-1' : 'mb-0'">
           {{ bannerConfig.title }}
         </p>
-        <p class="mb-0 small">
+        <p v-if="bannerConfig.detail" class="mb-0 small">
           {{ bannerConfig.detail }}
         </p>
       </div>
@@ -70,17 +75,16 @@ const bannerConfig = computed(() => {
 
     <div
       v-if="bundle.isStale && bundle.origin !== 'online'"
-      class="alert alert-danger border border-danger border-2 mb-2 text-dark"
+      class="alert alert-danger py-2 px-3 mb-2 text-dark"
       role="status"
     >
       <i class="bi bi-clock-history me-2" aria-hidden="true" />
-      <strong>Data Cache Kedaluwarsa (&gt; 24 jam):</strong> Data ini bukan informasi terkini. Segera perbarui laporan saat terhubung ke internet.
+      <strong>Laporan ini sudah lebih dari 24 jam.</strong> Kondisi gunung mungkin sudah berubah. Perbarui laporan saat ada internet.
     </div>
 
     <div
       v-if="lastErrorNotice"
-      class="alert alert-secondary border border-secondary mb-0 text-dark small"
-      role="status"
+      class="alert alert-secondary py-2 px-3 mb-0 text-dark small"
     >
       <i class="bi bi-exclamation-circle me-2" aria-hidden="true" />
       {{ lastErrorNotice }}
