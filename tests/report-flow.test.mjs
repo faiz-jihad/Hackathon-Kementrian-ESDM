@@ -220,15 +220,16 @@ test('isValidCachedRecord validates guidance schema, item shapes, and rejects le
 
 test('isValidCachedTtsAudioRecord validates neural voice, mimeType, non-empty ArrayBuffer, and required metadata', () => {
   const validAudio = {
-    id: 'latest:id-ID-GadisNeural',
+    id: 'latest:id-ID-ArdiNeural',
     reportId: 'MER-SIM-202612120600',
-    voice: 'id-ID-GadisNeural',
+    voice: 'id-ID-ArdiNeural',
     textHash: '1a2b3c4d',
     mimeType: 'audio/mpeg',
     audioBuffer: new Uint8Array([1, 2, 3]).buffer,
     cachedAtIso: '2026-12-12T06:00:00+07:00'
   }
   assert.equal(isValidCachedTtsAudioRecord(validAudio), true)
+  assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, voice: 'id-ID-GadisNeural' }), true)
 
   assert.equal(isValidCachedTtsAudioRecord(null), false)
   assert.equal(isValidCachedTtsAudioRecord({ ...validAudio, voice: 'en-US-AriaNeural' }), false)

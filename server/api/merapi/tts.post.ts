@@ -47,7 +47,7 @@ export default defineEventHandler(async (event) => {
     })
     throw createError({
       statusCode: 502,
-      statusMessage: 'Gagal membuat audio Bahasa Indonesia.'
+      statusMessage: 'Layanan audio sementara tidak tersedia.'
     })
   }
 })

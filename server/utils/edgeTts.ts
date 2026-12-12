@@ -97,7 +97,7 @@ function withHardTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> 
   let timerId: ReturnType<typeof setTimeout> | undefined
   const timeoutPromise = new Promise<T>((_, reject) => {
     timerId = setTimeout(() => {
-      reject(new EdgeTtsError('Batas waktu pembuatan audio TTS terlampaui.', 504))
+      reject(new EdgeTtsError('Layanan audio sementara tidak tersedia.', 504))
     }, timeoutMs)
   })
   return Promise.race([promise, timeoutPromise]).finally(() => {
@@ -219,7 +219,7 @@ export async function synthesizeIndonesianSpeech(
             ...(reportId ? { reportId } : {})
           }
         })
-        throw new EdgeTtsError('Server TTS mengembalikan audio kosong.', 502)
+        throw new EdgeTtsError('Layanan audio sementara tidak tersedia.', 502)
       }
 
       if (audioCache.size >= EDGE_TTS_MAX_CACHE_ENTRIES) {
@@ -284,12 +284,7 @@ export async function synthesizeIndonesianSpeech(
         }
       })
 
-      throw new EdgeTtsError(
-        timedOut
-          ? 'Pembuatan audio TTS melebihi batas waktu.'
-          : 'Layanan audio TTS sementara tidak dapat dihubungi.',
-        status
-      )
+      throw new EdgeTtsError('Layanan audio sementara tidak tersedia.', status)
     }
   }
 

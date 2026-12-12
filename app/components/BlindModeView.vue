@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { EdgeTtsVoiceId, MerapiReportBundle } from '../../shared/types/merapi'
+import type { MerapiReportBundle } from '../../shared/types/merapi'
 
 const props = defineProps<{
   bundle: MerapiReportBundle
@@ -12,13 +12,6 @@ const pauseResumeLabel = computed(() =>
   tts.status.value === 'paused' ? 'Lanjutkan' : 'Jeda'
 )
 
-function handleVoiceChange(event: Event): void {
-  const target = event.target as HTMLSelectElement | null
-  if (target?.value) {
-    tts.setEdgeVoice(target.value as EdgeTtsVoiceId, props.bundle)
-  }
-}
-
 const {
   statusClass,
   statusIcon,
@@ -28,10 +21,15 @@ const {
   recommendationLines
 } = useOfficialReportPresentation(() => props.bundle)
 
+onMounted(() => {
+  void tts.preload(props.bundle)
+})
+
 watch(
-  () => props.bundle.official.reportId,
+  [() => props.bundle.official.reportId, () => props.bundle.explanation.generatedAtIso],
   () => {
     tts.stop()
+    void tts.preload(props.bundle)
   }
 )
 
@@ -133,31 +131,6 @@ defineExpose({
             <i v-if="tts.speed.value === 'slow'" class="bi bi-check-lg me-1" aria-hidden="true" />
             <span>Pelan</span>
           </button>
-        </div>
-
-        <div
-          v-if="tts.isSupported.value"
-          class="mt-3"
-        >
-          <label for="select-suara-tts" class="form-label fw-semibold mb-1">
-            Suara Bahasa Indonesia:
-          </label>
-          <select
-            id="select-suara-tts"
-            class="form-select touch-target"
-            aria-label="Pilih suara Bahasa Indonesia"
-            :disabled="tts.status.value === 'loading'"
-            :value="tts.selectedEdgeVoice.value"
-            @change="handleVoiceChange"
-          >
-            <option
-              v-for="voice in tts.edgeVoices"
-              :key="voice.id"
-              :value="voice.id"
-            >
-              {{ voice.label }}
-            </option>
-          </select>
         </div>
 
         <p

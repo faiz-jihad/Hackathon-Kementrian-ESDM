@@ -58,6 +58,14 @@ test('synthesizeIndonesianSpeech validates inputs, caches audio, deduplicates co
     let synthesisCount = 0
     const mockAudio = Buffer.from([0x49, 0x44, 0x33, 0x04])
 
+    const defaultVoiceResult = await synthesizeIndonesianSpeech({
+      text: 'Status default suara Ardi.',
+      reportId: 'MER-TEST-DEFAULT',
+      synthesizeImpl: async () => mockAudio
+    })
+    assert.equal(defaultVoiceResult.voice, 'id-ID-ArdiNeural')
+    assert.equal(defaultVoiceResult.cacheHit, false)
+
     const [first, second] = await Promise.all([
       synthesizeIndonesianSpeech({
         text: 'Gunung Merapi Level 3, Siaga.',
@@ -105,7 +113,10 @@ test('synthesizeIndonesianSpeech validates inputs, caches audio, deduplicates co
           text: 'Audio kosong test.',
           synthesizeImpl: async () => Buffer.alloc(0)
         }),
-      (err) => err instanceof EdgeTtsError && err.statusCode === 502
+      (err) =>
+        err instanceof EdgeTtsError &&
+        err.statusCode === 502 &&
+        err.message === 'Layanan audio sementara tidak tersedia.'
     )
 
     const timeoutErr = new Error('Request timed out')
@@ -118,7 +129,10 @@ test('synthesizeIndonesianSpeech validates inputs, caches audio, deduplicates co
             throw timeoutErr
           }
         }),
-      (err) => err instanceof EdgeTtsError && err.statusCode === 504
+      (err) =>
+        err instanceof EdgeTtsError &&
+        err.statusCode === 504 &&
+        err.message === 'Layanan audio sementara tidak tersedia.'
     )
 
     assert.ok(loggedEvents.some((entry) => entry.service === 'tts' && entry.event === 'synthesize_success'))
