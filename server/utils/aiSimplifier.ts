@@ -77,8 +77,8 @@ export function normalizeReasoningEffort(raw?: string): AllowedReasoningEffort |
   return cleaned as AllowedReasoningEffort
 }
 
-export function isAiTimeoutError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') {
+export function isAiTimeoutError(err: unknown, depth = 0): boolean {
+  if (!err || typeof err !== 'object' || depth > 4) {
     return false
   }
   if (err instanceof OpenAI.APIConnectionTimeoutError) {
@@ -96,7 +96,7 @@ export function isAiTimeoutError(err: unknown): boolean {
     return true
   }
   if (maybeErr.cause && maybeErr.cause !== err) {
-    return isAiTimeoutError(maybeErr.cause)
+    return isAiTimeoutError(maybeErr.cause, depth + 1)
   }
   return false
 }
