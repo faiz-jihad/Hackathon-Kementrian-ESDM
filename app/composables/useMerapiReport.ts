@@ -200,8 +200,8 @@ export function useMerapiReport() {
 
         lastSyncAttemptMs.value = Date.now()
         await syncFromServer(cached?.record ?? null, { isManual: false })
-        isInitialized.value = true
       } finally {
+        isInitialized.value = true
         isLoading.value = false
         inFlightInitPromise = null
       }
@@ -244,6 +244,7 @@ export function useMerapiReport() {
     bundle,
     isLoading,
     isRefreshing,
+    isInitialized,
     isOnline,
     liveAnnouncement,
     lastErrorNotice,
