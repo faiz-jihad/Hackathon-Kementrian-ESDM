@@ -72,7 +72,9 @@ export function normalizeIndonesianSpeechText(rawText: string): string {
     .replace(/\bWITA\b/g, 'Waktu Indonesia Tengah')
     .replace(/\bWIT\b/g, 'Waktu Indonesia Timur')
     .replace(/(?<![\d-])(\d+(?:[.,]\d+)?)\s*[–—-]\s*(\d+(?:[.,]\d+)?)(?![\d-])/g, '$1 sampai $2')
-    .replace(/([A-Za-zÀ-ÿ])\s*[–—]\s*([A-Za-zÀ-ÿ])/g, '$1 hingga $2')
+    .replace(/\s*—\s*/g, ', ')
+    .replace(/\s+–\s+/g, ', ')
+    .replace(/([A-Za-zÀ-ÿ])–([A-Za-zÀ-ÿ])/g, '$1 hingga $2')
     .replace(/(\d)\s*°\s*C\b/gi, '$1 derajat Celsius')
     .replace(/(\d)\s*°/g, '$1 derajat')
     .replace(/(\d)\s*mdpl\b/gi, '$1 meter di atas permukaan laut')
@@ -81,7 +83,14 @@ export function normalizeIndonesianSpeechText(rawText: string): string {
     .replace(/(\d)\s*cm\b/gi, '$1 sentimeter')
     .replace(/(\d)\s*m\b/g, '$1 meter')
     .replace(/(\d)\s*%/g, '$1 persen')
-    .replace(/\s*\(([^)]+)\)/g, ', $1')
+    .replace(
+      /(^|[:;,.!?]\s*|\s+)\(([^)]+)\)(?=\s+[A-Za-zÀ-ÿ0-9])/g,
+      (_, prefix: string, inner: string) =>
+        prefix === '' || /[:;,.!?]\s*$/.test(prefix) ? `${prefix}${inner}, ` : `, ${inner}, `
+    )
+    .replace(/(^|[:;,.!?]\s*|\s+)\(([^)]+)\)/g, (_, prefix: string, inner: string) =>
+      prefix === '' || /[:;,.!?]\s*$/.test(prefix) ? `${prefix}${inner}` : `, ${inner}`
+    )
     .replace(/,\s*,+/g, ',')
     .replace(/,\s*\./g, '.')
     .replace(/\.{2,}/g, '.')

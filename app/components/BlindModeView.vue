@@ -35,6 +35,9 @@ const primaryButtonAriaLabel = computed(() => {
 })
 
 function handlePrimaryPlaybackClick(): void {
+  if (tts.status.value === 'loading') {
+    return
+  }
   if (tts.status.value === 'playing' || tts.status.value === 'paused') {
     tts.togglePauseResume()
     return
@@ -94,7 +97,9 @@ defineExpose({
           <button
             type="button"
             class="btn btn-primary touch-target fw-semibold"
-            :disabled="!tts.isSupported.value || tts.status.value === 'loading'"
+            :class="{ disabled: tts.status.value === 'loading' }"
+            :disabled="!tts.isSupported.value"
+            :aria-disabled="tts.status.value === 'loading' ? 'true' : undefined"
             :aria-busy="tts.status.value === 'loading'"
             :aria-label="primaryButtonAriaLabel"
             @click="handlePrimaryPlaybackClick"
@@ -116,8 +121,10 @@ defineExpose({
           <button
             type="button"
             class="btn btn-outline-dark touch-target fw-semibold"
-            :disabled="!tts.isSupported.value || tts.status.value === 'loading' || (!tts.hasStartedPlayback.value && tts.status.value === 'idle')"
-            aria-label="Ulangi pembacaan dari awal"
+            :class="{ disabled: tts.status.value === 'loading' }"
+            :disabled="!tts.isSupported.value || (!tts.hasStartedPlayback.value && tts.status.value === 'idle')"
+            :aria-disabled="tts.status.value === 'loading' ? 'true' : undefined"
+            aria-label="Ulangi dari awal pembacaan laporan"
             @click="tts.replay(props.bundle)"
           >
             <i class="bi bi-arrow-counterclockwise me-1" aria-hidden="true" />

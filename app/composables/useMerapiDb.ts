@@ -1,3 +1,4 @@
+import { EDGE_TTS_VOICES } from '../../shared/constants/merapi.ts'
 import type {
   EdgeTtsVoiceId,
   OfficialMerapiReport,
@@ -7,7 +8,7 @@ import type {
 } from '../../shared/types/merapi'
 
 const ALLOWED_POINT_ICONS = new Set<PointIcon>(['volcano', 'activity', 'wind', 'shield', 'info'])
-const ALLOWED_EDGE_VOICES = new Set<EdgeTtsVoiceId>(['id-ID-GadisNeural', 'id-ID-ArdiNeural'])
+const ALLOWED_EDGE_VOICES = new Set<EdgeTtsVoiceId>(EDGE_TTS_VOICES.map((voice) => voice.id))
 
 const DB_NAME = 'inclusive-merapi-db'
 const DB_VERSION = 2
@@ -92,14 +93,20 @@ function openDatabase(): Promise<IDBDatabase> {
       }
     }
     request.onsuccess = () => {
+      const db = request.result
       if (isSettled()) {
-        request.result.close()
+        db.close()
         return
       }
-      resolve(request.result)
+      db.onversionchange = () => {
+        db.close()
+      }
+      resolve(db)
     }
     request.onerror = () => reject(request.error ?? new Error('Gagal membuka IndexedDB.'))
-    request.onblocked = () => reject(new Error('Akses IndexedDB diblokir oleh tab lain.'))
+    request.onblocked = () => {
+      // Allow short-lived transactions in another tab to close before timing out.
+    }
   })
 }
 

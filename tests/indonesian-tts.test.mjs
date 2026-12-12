@@ -50,6 +50,22 @@ test('normalizeIndonesianSpeechText preserves ISO dates, Indonesian reduplicatio
   assert.ok(output.includes('B P P T K G dan E S D M'))
 })
 
+test('normalizeIndonesianSpeechText handles em-dashes, spaced en-dashes, parentheses, and empty input cleanly', () => {
+  assert.equal(normalizeIndonesianSpeechText('   \n\t  '), '')
+
+  const prose =
+    '(Simulasi) Guguran lava — yang berasal dari kubah barat daya — mencapai 1,5 km. Status Siaga – warga waspada. Arah barat daya (Kali Bebeng) sebanyak 4 kali. Rekomendasi: (1) Jauhi puncak.'
+  const normalized = normalizeIndonesianSpeechText(prose)
+
+  assert.equal(normalized.startsWith(','), false)
+  assert.equal(normalized.includes('hingga'), false)
+  assert.equal(normalized.includes(':,'), false)
+  assert.ok(normalized.includes('Simulasi, Guguran lava, yang berasal dari kubah barat daya, mencapai 1,5 kilometer.'))
+  assert.ok(normalized.includes('Status Siaga, warga waspada.'))
+  assert.ok(normalized.includes('Arah barat daya, Kali Bebeng, sebanyak 4 kali.'))
+  assert.ok(normalized.includes('Rekomendasi: 1, Jauhi puncak.'))
+})
+
 test('splitIndonesianSpeechChunks keeps numbered list items attached and respects maxLength bounds', () => {
   const numbered = '1. Jauhi radius bahaya sejauh 5 kilometer. 2. Gunakan masker saat hujan abu.'
   const numberedChunks = splitIndonesianSpeechChunks(numbered, 60)
@@ -64,6 +80,14 @@ test('splitIndonesianSpeechChunks keeps numbered list items attached and respect
 
   assert.ok(longChunks.length >= 2)
   assert.ok(longChunks.every((chunk) => chunk.length <= 80))
+
+  assert.deepEqual(splitIndonesianSpeechChunks('   '), [])
+
+  const commalessSentence =
+    'Masyarakat yang bermukim di lereng selatan gunung berapi aktif diharapkan selalu memantau pembaruan informasi resmi kebencanaan setiap pagi dan sore hari'
+  const wordSplitChunks = splitIndonesianSpeechChunks(commalessSentence, 50)
+  assert.ok(wordSplitChunks.length >= 3)
+  assert.ok(wordSplitChunks.every((chunk) => chunk.length <= 50))
 })
 
 test('buildMerapiSpeechChunks creates bounded Indonesian chunks for simulation and official-fallback bundles', () => {
@@ -100,6 +124,22 @@ test('buildMerapiSpeechChunks creates bounded Indonesian chunks for simulation a
   assert.ok(fallbackChunks.some((chunk) => chunk.includes('2. Pantau info B P P T K G.')))
   assert.ok(fallbackChunks.some((chunk) => chunk.includes('Ringkasan pengamatan terbaru belum tersedia.')))
   assert.equal(fallbackChunks.some((chunk) => chunk.includes(EMPTY_OPTIONAL_TEXT)), false)
+
+  const fallbackWithHazardChunks = buildMerapiSpeechChunks(
+    {
+      ...fallbackBundle,
+      official: {
+        ...fallbackBundle.official,
+        hazardPotential: 'Lontaran material vulkanik radius 3 km dari puncak.'
+      }
+    },
+    180
+  )
+  assert.ok(
+    fallbackWithHazardChunks.some((chunk) =>
+      chunk.includes('Potensi bahaya resmi: Lontaran material vulkanik radius 3 kilometer dari puncak.')
+    )
+  )
 })
 
 test('Indonesian voice detection and ranking adapt to locale variants, online quality, and offline fallback', () => {
@@ -162,6 +202,21 @@ test('Indonesian voice detection and ranking adapt to locale variants, online qu
   const noIndonesian = pickPreferredIndonesianVoice([voices[0]], { isOnline: true })
   assert.equal(noIndonesian.voice, null)
   assert.equal(noIndonesian.indonesianVoices.length, 0)
+
+  const nameHintVoice = {
+    voiceURI: 'custom-indo',
+    name: 'Suara Bahasa Indonesia Alternatif',
+    lang: 'und',
+    localService: false
+  }
+  assert.equal(isIndonesianVoice(nameHintVoice), true)
+
+  const offlineOnlyOnlineVoice = pickPreferredIndonesianVoice([voices[1]], {
+    isOnline: false,
+    preferredVoiceURI: 'ms-gadis-online'
+  })
+  assert.equal(offlineOnlyOnlineVoice.fellBackToLocal, false)
+  assert.equal(offlineOnlyOnlineVoice.voice?.voiceURI, 'ms-gadis-online')
 })
 
 test('buildMerapiSpeechText and computeTtsTextHash produce deterministic normalized text and hashes', () => {

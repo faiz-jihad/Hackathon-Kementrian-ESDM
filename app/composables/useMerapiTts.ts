@@ -1,11 +1,8 @@
-import {
-  DEFAULT_EDGE_TTS_VOICE,
-  EMPTY_OPTIONAL_TEXT
-} from '../../shared/constants/merapi.ts'
+import { DEFAULT_EDGE_TTS_VOICE } from '../../shared/constants/merapi.ts'
 import type {
   EdgeTtsVoiceId,
   MerapiReportBundle,
-  SimplifiedPoint
+  MerapiTtsRequestPayload
 } from '../../shared/types/merapi'
 import {
   buildMerapiSpeechChunks,
@@ -14,18 +11,10 @@ import {
   pickPreferredIndonesianVoice
 } from '../utils/indonesianTts.ts'
 import { loadTtsAudioCache, saveTtsAudioCache } from './useMerapiDb.ts'
-import { hasSimplifiedGuidancePoints } from './useOfficialReportPresentation.ts'
 
 export type TtsSpeed = 'normal' | 'slow'
 export type TtsStatus = 'idle' | 'loading' | 'playing' | 'paused'
 export type TtsEngine = 'edge-audio' | 'web-speech' | null
-
-export interface TtsVoiceOption {
-  voiceURI: string
-  name: string
-  lang: string
-  localService: boolean
-}
 
 interface PreloadedAudioEntry {
   reportId: string
@@ -41,7 +30,6 @@ interface InFlightPreloadEntry {
   promise: Promise<ArrayBuffer | null>
 }
 
-const VOICE_STORAGE_KEY = 'ima_tts_voice_uri_v1'
 const TTS_FETCH_TIMEOUT_MS = 12_000
 const UNSUPPORTED_MESSAGE =
   'Layanan audio sedang tidak tersedia saat ini. Gunakan screen reader untuk membaca laporan.'
@@ -50,81 +38,14 @@ const PRIMARY_UNAVAILABLE_FALLBACK_MESSAGE =
 const OFFLINE_FALLBACK_MESSAGE =
   'Perangkat sedang offline. Membacakan menggunakan suara perangkat.'
 
-function ensureSentenceEnding(text: string): string {
-  const trimmed = text.trim()
-  if (!trimmed) {
-    return ''
-  }
-  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`
-}
-
-function formatPointsNarration(points: SimplifiedPoint[]): string {
-  return points
-    .map((point, index) => {
-      const cleanLabel = point.label.trim().replace(/[.:]+$/, '')
-      const cleanText = ensureSentenceEnding(point.text)
-      return `Poin ${index + 1}, ${cleanLabel}. ${cleanText}`
-    })
-    .join(' ')
-}
-
-function formatOfficialRecommendationSpeech(rawRecommendations: string): string {
-  return rawRecommendations
-    .split(/\r?\n/)
-    .map((line) => ensureSentenceEnding(line))
-    .filter(Boolean)
-    .join(' ')
-}
-
-export function buildMerapiNarrationText(bundle: MerapiReportBundle): string {
-  const { official, explanation } = bundle
-  const hasSimplifiedGuidance = hasSimplifiedGuidancePoints(explanation)
-
-  const hazardText = official.hazardPotential?.trim() ?? ''
-  const hasHazard = Boolean(hazardText && hazardText !== EMPTY_OPTIONAL_TEXT)
-  const recommendationsSpeech = formatOfficialRecommendationSpeech(official.recommendations)
-
-  const sectionTwoNarration = hasSimplifiedGuidance
-    ? [
-        `Bahaya dan langkah aman, ringkasan dari laporan resmi PVMBG: ${formatPointsNarration(explanation.guidance.points)}`
-      ]
-    : [
-        ...(hasHazard ? [`Potensi bahaya resmi: ${ensureSentenceEnding(hazardText)}`] : []),
-        ...(recommendationsSpeech ? [`Rekomendasi resmi PVMBG: ${recommendationsSpeech}`] : [])
-      ]
-
-  const observationNotice = explanation.notice?.trim()
-    ? `${ensureSentenceEnding(explanation.notice)} `
-    : ''
-  const observationNarration = formatPointsNarration(explanation.points)
-
-  return [
-    `${official.volcanoName}.`,
-    `Status resmi saat ini: ${official.activityStatusLabel}.`,
-    ...sectionTwoNarration,
-    `Kondisi gunung hari ini: ${observationNotice}${observationNarration}`,
-    `Sumber data: ${official.sourceLabel}. Waktu laporan: ${official.reportTimeWib}.`,
-    official.disclaimer
-  ].join(' ')
-}
-
-function readStoredString(key: string): string {
-  if (!import.meta.client) {
-    return ''
-  }
-  try {
-    return window.localStorage.getItem(key) ?? ''
-  } catch {
-    return ''
-  }
+function isMediaAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError'
 }
 
 export function useMerapiTts() {
   const isSupported = ref(false)
   const voicesLoaded = ref(false)
   const hasIndonesianVoice = ref(false)
-  const indonesianVoices = ref<TtsVoiceOption[]>([])
-  const selectedVoiceURI = ref('')
   const activeEngine = ref<TtsEngine>(null)
   const hasStartedPlayback = ref(false)
   const status = ref<TtsStatus>('idle')
@@ -133,13 +54,17 @@ export function useMerapiTts() {
 
   const voiceId: EdgeTtsVoiceId = DEFAULT_EDGE_TTS_VOICE
 
+  let isUnmounted = false
   let allVoices: SpeechSynthesisVoice[] = []
+  let indonesianVoiceURIs = new Set<string>()
   let activeVoice: SpeechSynthesisVoice | null = null
+  let activeUtterance: SpeechSynthesisUtterance | null = null
   let activeChunks: string[] = []
   let currentChunkIndex = 0
   let activeReportId: string | null = null
   let activeBundle: MerapiReportBundle | null = null
   let playbackGeneration = 0
+  let preloadGeneration = 0
   let retriedLocalFallbackForChunk = false
 
   let audioElement: HTMLAudioElement | null = null
@@ -204,7 +129,7 @@ export function useMerapiTts() {
       isSupported.value = false
       voicesLoaded.value = false
       hasIndonesianVoice.value = false
-      indonesianVoices.value = []
+      indonesianVoiceURIs = new Set()
       statusMessage.value = UNSUPPORTED_MESSAGE
       return
     }
@@ -213,7 +138,7 @@ export function useMerapiTts() {
     if (!canSpeech) {
       voicesLoaded.value = false
       hasIndonesianVoice.value = false
-      indonesianVoices.value = []
+      indonesianVoiceURIs = new Set()
       return
     }
 
@@ -225,26 +150,11 @@ export function useMerapiTts() {
     }
 
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true
-    const preferredURI = selectedVoiceURI.value || readStoredString(VOICE_STORAGE_KEY)
-    const picked = pickPreferredIndonesianVoice(voices, {
-      isOnline,
-      preferredVoiceURI: preferredURI
-    })
+    const picked = pickPreferredIndonesianVoice(voices, { isOnline })
 
-    indonesianVoices.value = picked.indonesianVoices.map((voice) => ({
-      voiceURI: voice.voiceURI,
-      name: voice.name,
-      lang: voice.lang,
-      localService: voice.localService
-    }))
+    indonesianVoiceURIs = new Set(picked.indonesianVoices.map((voice) => voice.voiceURI))
     hasIndonesianVoice.value = picked.indonesianVoices.length > 0
     activeVoice = picked.voice
-
-    if (picked.voice) {
-      selectedVoiceURI.value = picked.voice.voiceURI
-    } else if (!preferredURI) {
-      selectedVoiceURI.value = ''
-    }
   }
 
   function handleConnectivityChange(): void {
@@ -257,6 +167,7 @@ export function useMerapiTts() {
     playbackGeneration += 1
     abortInFlightFetch()
     clearAudioElement()
+    activeUtterance = null
     activeChunks = []
     currentChunkIndex = 0
     activeReportId = null
@@ -264,6 +175,9 @@ export function useMerapiTts() {
     retriedLocalFallbackForChunk = false
     if (hasSpeechSynthesis()) {
       window.speechSynthesis.cancel()
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume()
+      }
     }
     hasStartedPlayback.value = false
     activeEngine.value = null
@@ -279,15 +193,17 @@ export function useMerapiTts() {
     controller: AbortController
   ): Promise<ArrayBuffer | null> {
     const timeoutId = window.setTimeout(() => controller.abort(), TTS_FETCH_TIMEOUT_MS)
+    const payload: MerapiTtsRequestPayload = {
+      text: speechText,
+      voice: voiceId,
+      reportId
+    }
+
     try {
       const response = await fetch('/api/merapi/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: speechText,
-          voice: voiceId,
-          reportId
-        }),
+        body: JSON.stringify(payload),
         signal: controller.signal
       })
 
@@ -310,7 +226,7 @@ export function useMerapiTts() {
 
   /** Silently prefetch and cache neural Indonesian audio for Mode Netra without auto-playing. */
   async function preload(bundle: MerapiReportBundle): Promise<void> {
-    if (!import.meta.client || !hasHtmlAudio()) {
+    if (isUnmounted || !import.meta.client || !hasHtmlAudio()) {
       return
     }
 
@@ -339,30 +255,40 @@ export function useMerapiTts() {
       return
     }
 
+    const myPreloadGen = ++preloadGeneration
     abortInFlightPreload()
-
-    const cachedAudio = await loadTtsAudioCache(voiceId, reportId, textHash)
-    if (cachedAudio) {
-      preloadedAudio = {
-        reportId,
-        textHash,
-        audioBuffer: cachedAudio.audioBuffer,
-        mimeType: cachedAudio.mimeType
-      }
-      return
-    }
-
-    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true
-    if (!isOnline) {
-      return
-    }
 
     const controller = new AbortController()
     const promise = (async (): Promise<ArrayBuffer | null> => {
-      const audioBuffer = await fetchEdgeAudioBuffer(speechText, reportId, controller)
-      if (!audioBuffer || controller.signal.aborted) {
+      const cachedAudio = await loadTtsAudioCache(voiceId, reportId, textHash)
+      if (isUnmounted || myPreloadGen !== preloadGeneration || controller.signal.aborted) {
         return null
       }
+      if (cachedAudio) {
+        preloadedAudio = {
+          reportId,
+          textHash,
+          audioBuffer: cachedAudio.audioBuffer,
+          mimeType: cachedAudio.mimeType
+        }
+        return cachedAudio.audioBuffer
+      }
+
+      const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true
+      if (!isOnline) {
+        return null
+      }
+
+      const audioBuffer = await fetchEdgeAudioBuffer(speechText, reportId, controller)
+      if (
+        !audioBuffer ||
+        isUnmounted ||
+        myPreloadGen !== preloadGeneration ||
+        controller.signal.aborted
+      ) {
+        return null
+      }
+
       preloadedAudio = {
         reportId,
         textHash,
@@ -395,7 +321,8 @@ export function useMerapiTts() {
   }
 
   function speakChunkAt(index: number, generation: number): void {
-    if (!hasSpeechSynthesis()) {
+    if (isUnmounted || !hasSpeechSynthesis()) {
+      activeUtterance = null
       statusMessage.value = UNSUPPORTED_MESSAGE
       activeEngine.value = null
       status.value = 'idle'
@@ -407,6 +334,7 @@ export function useMerapiTts() {
     }
 
     if (index < 0 || index >= activeChunks.length) {
+      activeUtterance = null
       status.value = 'idle'
       activeEngine.value = null
       activeChunks = []
@@ -424,36 +352,39 @@ export function useMerapiTts() {
       utterance.voice = activeVoice
     }
     utterance.rate = speed.value === 'slow' ? 0.8 : 1.0
+    // Keep a strong reference so Chromium GC does not collect the utterance and drop onend.
+    activeUtterance = utterance
 
     utterance.onstart = () => {
-      if (generation !== playbackGeneration) {
+      if (isUnmounted || generation !== playbackGeneration) {
         return
       }
       status.value = 'playing'
     }
 
     utterance.onpause = () => {
-      if (generation !== playbackGeneration) {
+      if (isUnmounted || generation !== playbackGeneration) {
         return
       }
       status.value = 'paused'
     }
 
     utterance.onresume = () => {
-      if (generation !== playbackGeneration) {
+      if (isUnmounted || generation !== playbackGeneration) {
         return
       }
       status.value = 'playing'
     }
 
     utterance.onend = () => {
-      if (generation !== playbackGeneration) {
+      if (isUnmounted || generation !== playbackGeneration) {
         return
       }
       retriedLocalFallbackForChunk = false
       if (index + 1 < activeChunks.length) {
         speakChunkAt(index + 1, generation)
       } else {
+        activeUtterance = null
         status.value = 'idle'
         activeEngine.value = null
         activeChunks = []
@@ -463,7 +394,7 @@ export function useMerapiTts() {
     }
 
     utterance.onerror = (event) => {
-      if (generation !== playbackGeneration) {
+      if (isUnmounted || generation !== playbackGeneration) {
         return
       }
       if (event.error === 'canceled' || event.error === 'interrupted') {
@@ -472,21 +403,23 @@ export function useMerapiTts() {
 
       if (activeVoice && !activeVoice.localService && !retriedLocalFallbackForChunk) {
         const localFallback = allVoices.find(
-          (voice) =>
-            voice.localService &&
-            indonesianVoices.value.some((option) => option.voiceURI === voice.voiceURI)
+          (voice) => voice.localService && indonesianVoiceURIs.has(voice.voiceURI)
         )
         if (localFallback) {
           retriedLocalFallbackForChunk = true
           activeVoice = localFallback
-          selectedVoiceURI.value = localFallback.voiceURI
+          const nextGeneration = ++playbackGeneration
           statusMessage.value = 'Beralih ke suara Bahasa Indonesia lokal.'
           window.speechSynthesis.cancel()
-          speakChunkAt(index, generation)
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume()
+          }
+          speakChunkAt(index, nextGeneration)
           return
         }
       }
 
+      activeUtterance = null
       status.value = 'idle'
       activeEngine.value = null
       activeChunks = []
@@ -501,13 +434,13 @@ export function useMerapiTts() {
     window.speechSynthesis.speak(utterance)
   }
 
-  function startWebSpeechFallback(
-    bundle: MerapiReportBundle,
-    announcement?: string,
-    generationOverride?: number
-  ): void {
+  function startWebSpeechFallback(bundle: MerapiReportBundle, announcement?: string): void {
+    if (isUnmounted) {
+      return
+    }
     clearAudioElement()
     if (!hasSpeechSynthesis()) {
+      activeUtterance = null
       activeEngine.value = null
       status.value = 'idle'
       statusMessage.value = UNSUPPORTED_MESSAGE
@@ -520,17 +453,14 @@ export function useMerapiTts() {
 
     const chunks = buildMerapiSpeechChunks(bundle)
     if (chunks.length === 0) {
+      activeUtterance = null
       activeEngine.value = null
       status.value = 'idle'
       statusMessage.value = 'Teks laporan belum tersedia untuk dibacakan.'
       return
     }
 
-    const generation = generationOverride ?? ++playbackGeneration
-    if (generation !== playbackGeneration) {
-      return
-    }
-
+    const generation = ++playbackGeneration
     window.speechSynthesis.cancel()
     if (window.speechSynthesis.paused) {
       window.speechSynthesis.resume()
@@ -553,19 +483,19 @@ export function useMerapiTts() {
     generation: number
     announcement: string
   }): Promise<void> {
-    if (params.generation !== playbackGeneration || !hasHtmlAudio()) {
+    if (isUnmounted || params.generation !== playbackGeneration || !hasHtmlAudio()) {
       return
     }
 
     clearAudioElement()
     const blob = new Blob([params.audioBuffer], { type: params.mimeType || 'audio/mpeg' })
     const objectUrl = URL.createObjectURL(blob)
-    const audio = new Audio(objectUrl)
-    audio.preload = 'auto'
-    audio.volume = 0.85
-    audio.playbackRate = speed.value === 'slow' ? 0.82 : 1.0
+    const targetAudio = new Audio(objectUrl)
+    targetAudio.preload = 'auto'
+    targetAudio.volume = 0.85
+    targetAudio.playbackRate = speed.value === 'slow' ? 0.82 : 1.0
 
-    audioElement = audio
+    audioElement = targetAudio
     activeAudioObjectUrl = objectUrl
     activeAudioReportId = params.bundle.official.reportId
     activeAudioTextHash = params.textHash
@@ -576,55 +506,58 @@ export function useMerapiTts() {
     status.value = 'playing'
     statusMessage.value = params.announcement
 
-    audio.onplay = () => {
-      if (params.generation !== playbackGeneration) {
+    targetAudio.onplay = () => {
+      if (isUnmounted || params.generation !== playbackGeneration || audioElement !== targetAudio) {
         return
       }
       status.value = 'playing'
     }
 
-    audio.onpause = () => {
-      if (params.generation !== playbackGeneration) {
+    targetAudio.onpause = () => {
+      if (isUnmounted || params.generation !== playbackGeneration || audioElement !== targetAudio) {
         return
       }
-      if (!audio.ended && status.value === 'playing') {
+      if (!targetAudio.ended && status.value === 'playing') {
         status.value = 'paused'
       }
     }
 
-    audio.onended = () => {
-      if (params.generation !== playbackGeneration) {
+    targetAudio.onended = () => {
+      if (isUnmounted || params.generation !== playbackGeneration || audioElement !== targetAudio) {
         return
       }
       status.value = 'idle'
       statusMessage.value = 'Pembacaan ringkasan selesai.'
     }
 
-    audio.onerror = () => {
-      if (params.generation !== playbackGeneration) {
+    targetAudio.onerror = () => {
+      if (isUnmounted || params.generation !== playbackGeneration || audioElement !== targetAudio) {
         return
       }
-      startWebSpeechFallback(
-        params.bundle,
-        PRIMARY_UNAVAILABLE_FALLBACK_MESSAGE,
-        params.generation
-      )
+      startWebSpeechFallback(params.bundle, PRIMARY_UNAVAILABLE_FALLBACK_MESSAGE)
     }
 
     try {
-      await audio.play()
-    } catch {
-      if (params.generation === playbackGeneration) {
-        startWebSpeechFallback(
-          params.bundle,
-          PRIMARY_UNAVAILABLE_FALLBACK_MESSAGE,
-          params.generation
-        )
+      await targetAudio.play()
+    } catch (err) {
+      if (
+        isUnmounted ||
+        params.generation !== playbackGeneration ||
+        audioElement !== targetAudio ||
+        activeEngine.value !== 'edge-audio' ||
+        status.value !== 'playing' ||
+        isMediaAbortError(err)
+      ) {
+        return
       }
+      startWebSpeechFallback(params.bundle, PRIMARY_UNAVAILABLE_FALLBACK_MESSAGE)
     }
   }
 
   async function startHybridPlayback(bundle: MerapiReportBundle): Promise<void> {
+    if (isUnmounted) {
+      return
+    }
     if (!isSupported.value) {
       refreshVoices()
     }
@@ -643,6 +576,7 @@ export function useMerapiTts() {
     const generation = ++playbackGeneration
     abortInFlightFetch()
     clearAudioElement()
+    activeUtterance = null
     if (hasSpeechSynthesis()) {
       window.speechSynthesis.cancel()
       if (window.speechSynthesis.paused) {
@@ -655,7 +589,7 @@ export function useMerapiTts() {
     activeBundle = bundle
 
     if (!hasHtmlAudio()) {
-      startWebSpeechFallback(bundle, undefined, generation)
+      startWebSpeechFallback(bundle)
       return
     }
 
@@ -688,7 +622,7 @@ export function useMerapiTts() {
       statusMessage.value = 'Menyiapkan audio Bahasa Indonesia...'
 
       const preloadedBuffer = await inFlightPreload.promise
-      if (generation !== playbackGeneration) {
+      if (isUnmounted || generation !== playbackGeneration) {
         return
       }
       if (preloadedBuffer) {
@@ -703,12 +637,12 @@ export function useMerapiTts() {
         return
       }
 
-      startWebSpeechFallback(bundle, PRIMARY_UNAVAILABLE_FALLBACK_MESSAGE, generation)
+      startWebSpeechFallback(bundle, PRIMARY_UNAVAILABLE_FALLBACK_MESSAGE)
       return
     }
 
     const cachedAudio = await loadTtsAudioCache(voiceId, reportId, textHash)
-    if (generation !== playbackGeneration) {
+    if (isUnmounted || generation !== playbackGeneration) {
       return
     }
 
@@ -732,7 +666,7 @@ export function useMerapiTts() {
 
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true
     if (!isOnline) {
-      startWebSpeechFallback(bundle, OFFLINE_FALLBACK_MESSAGE, generation)
+      startWebSpeechFallback(bundle, OFFLINE_FALLBACK_MESSAGE)
       return
     }
 
@@ -745,11 +679,11 @@ export function useMerapiTts() {
 
     try {
       const audioBuffer = await fetchEdgeAudioBuffer(speechText, reportId, controller)
-      if (generation !== playbackGeneration) {
+      if (isUnmounted || generation !== playbackGeneration) {
         return
       }
       if (!audioBuffer) {
-        startWebSpeechFallback(bundle, PRIMARY_UNAVAILABLE_FALLBACK_MESSAGE, generation)
+        startWebSpeechFallback(bundle, PRIMARY_UNAVAILABLE_FALLBACK_MESSAGE)
         return
       }
 
@@ -784,7 +718,7 @@ export function useMerapiTts() {
   }
 
   function play(bundle: MerapiReportBundle): void {
-    if (status.value === 'loading') {
+    if (isUnmounted || status.value === 'loading') {
       return
     }
 
@@ -803,23 +737,36 @@ export function useMerapiTts() {
   }
 
   function togglePauseResume(): void {
-    if (!import.meta.client || status.value === 'idle' || status.value === 'loading') {
+    if (isUnmounted || !import.meta.client || status.value === 'idle' || status.value === 'loading') {
       return
     }
 
     if (activeEngine.value === 'edge-audio' && audioElement) {
+      const targetAudio = audioElement
+      const generation = playbackGeneration
+
       if (status.value === 'playing') {
-        audioElement.pause()
+        targetAudio.pause()
         status.value = 'paused'
         statusMessage.value = 'Pembacaan audio dijeda.'
         return
       }
 
       if (status.value === 'paused') {
-        audioElement.playbackRate = speed.value === 'slow' ? 0.82 : 1.0
+        targetAudio.playbackRate = speed.value === 'slow' ? 0.82 : 1.0
         status.value = 'playing'
         statusMessage.value = ''
-        void audioElement.play().catch(() => {
+        void targetAudio.play().catch((err) => {
+          if (
+            isUnmounted ||
+            generation !== playbackGeneration ||
+            audioElement !== targetAudio ||
+            activeEngine.value !== 'edge-audio' ||
+            status.value !== 'playing' ||
+            isMediaAbortError(err)
+          ) {
+            return
+          }
           if (activeBundle) {
             startWebSpeechFallback(activeBundle, PRIMARY_UNAVAILABLE_FALLBACK_MESSAGE)
           }
@@ -840,7 +787,7 @@ export function useMerapiTts() {
     }
 
     if (status.value === 'paused') {
-      if (window.speechSynthesis.paused) {
+      if (window.speechSynthesis.paused && window.speechSynthesis.speaking) {
         window.speechSynthesis.resume()
         status.value = 'playing'
         statusMessage.value = ''
@@ -850,6 +797,9 @@ export function useMerapiTts() {
       if (activeChunks.length > 0) {
         const generation = ++playbackGeneration
         window.speechSynthesis.cancel()
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume()
+        }
         statusMessage.value = ''
         speakChunkAt(currentChunkIndex, generation)
         return
@@ -866,7 +816,7 @@ export function useMerapiTts() {
   }
 
   function replay(bundle: MerapiReportBundle): void {
-    if (status.value === 'loading') {
+    if (isUnmounted || status.value === 'loading') {
       return
     }
 
@@ -877,13 +827,24 @@ export function useMerapiTts() {
       activeAudioReportId === bundle.official.reportId &&
       activeAudioTextHash === textHash
     ) {
-      audioElement.currentTime = 0
-      audioElement.playbackRate = speed.value === 'slow' ? 0.82 : 1.0
+      const targetAudio = audioElement
+      const generation = playbackGeneration
+      targetAudio.currentTime = 0
+      targetAudio.playbackRate = speed.value === 'slow' ? 0.82 : 1.0
       activeEngine.value = 'edge-audio'
       hasStartedPlayback.value = true
       status.value = 'playing'
       statusMessage.value = ''
-      void audioElement.play().catch(() => {
+      void targetAudio.play().catch((err) => {
+        if (
+          isUnmounted ||
+          generation !== playbackGeneration ||
+          audioElement !== targetAudio ||
+          status.value !== 'playing' ||
+          isMediaAbortError(err)
+        ) {
+          return
+        }
         void startHybridPlayback(bundle)
       })
       return
@@ -893,7 +854,7 @@ export function useMerapiTts() {
   }
 
   function setSpeed(nextSpeed: TtsSpeed, currentBundle?: MerapiReportBundle): void {
-    if (!isSupported.value) {
+    if (isUnmounted || !isSupported.value) {
       return
     }
     speed.value = nextSpeed
@@ -904,7 +865,7 @@ export function useMerapiTts() {
       statusMessage.value =
         status.value === 'paused'
           ? `Kecepatan baca diatur ke ${speedLabel}. Tekan Lanjutkan untuk meneruskan.`
-          : `Kecepatan baca diatur ke ${speedLabel}.`
+          : ''
       return
     }
 
@@ -912,12 +873,15 @@ export function useMerapiTts() {
       if (activeChunks.length > 0 && hasSpeechSynthesis()) {
         const generation = ++playbackGeneration
         window.speechSynthesis.cancel()
-        statusMessage.value = `Kecepatan baca diatur ke ${speedLabel}.`
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume()
+        }
+        statusMessage.value = ''
         speakChunkAt(currentChunkIndex, generation)
         return
       }
       if (currentBundle) {
-        startWebSpeechFallback(currentBundle, `Kecepatan baca diatur ke ${speedLabel}.`)
+        startWebSpeechFallback(currentBundle, '')
         return
       }
     }
@@ -925,6 +889,9 @@ export function useMerapiTts() {
     if (status.value === 'paused' && hasSpeechSynthesis()) {
       playbackGeneration += 1
       window.speechSynthesis.cancel()
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume()
+      }
       status.value = 'paused'
       statusMessage.value = `Kecepatan baca diatur ke ${speedLabel}. Tekan Lanjutkan untuk meneruskan.`
       return
@@ -937,7 +904,7 @@ export function useMerapiTts() {
     if (!import.meta.client) {
       return
     }
-    selectedVoiceURI.value = readStoredString(VOICE_STORAGE_KEY)
+    isUnmounted = false
     refreshVoices()
     if (hasSpeechSynthesis()) {
       window.speechSynthesis.addEventListener('voiceschanged', refreshVoices)
@@ -949,6 +916,8 @@ export function useMerapiTts() {
   })
 
   onBeforeUnmount(() => {
+    isUnmounted = true
+    preloadGeneration += 1
     abortInFlightPreload()
     preloadedAudio = null
     stop()
@@ -968,8 +937,6 @@ export function useMerapiTts() {
     isSupported,
     voicesLoaded,
     hasIndonesianVoice,
-    indonesianVoices,
-    selectedVoiceURI,
     activeEngine,
     hasStartedPlayback,
     status,
