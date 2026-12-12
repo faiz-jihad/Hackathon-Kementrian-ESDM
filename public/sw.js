@@ -17,6 +17,11 @@ function isDevModulePath(pathname) {
     pathname.startsWith('/__nuxt') ||
     pathname.startsWith('/_nuxt/@') ||
     pathname.startsWith('/_nuxt/assets/') ||
+    pathname.startsWith('/_nuxt/app/') ||
+    pathname.startsWith('/_nuxt/components/') ||
+    pathname.startsWith('/_nuxt/composables/') ||
+    pathname.startsWith('/_nuxt/plugins/') ||
+    pathname.startsWith('/_nuxt/shared/') ||
     pathname.includes('node_modules/.vite')
   )
 }
@@ -123,7 +128,7 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  const isImmutableBuildAsset = url.pathname.startsWith('/_nuxt/')
+  const isImmutableBuildAsset = url.pathname.startsWith('/_nuxt/') && !url.search
   const isStaticAsset =
     isImmutableBuildAsset ||
     url.pathname.startsWith('/icons/') ||
