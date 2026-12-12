@@ -12,6 +12,7 @@ import {
 } from './useMerapiDb'
 
 const MIN_REFRESH_INTERVAL_MS = 3000
+const SERVER_REPORT_ID_PATTERN = /^MER-[0-9A-Za-z_-]{4,32}$/
 
 function sendConnectionTelemetry(origin: DataOrigin): void {
   if (!import.meta.client || !navigator.onLine) {
@@ -37,6 +38,8 @@ export function useMerapiReport() {
   const lastSyncAttemptMs = useState<number>('ima-last-sync-ms', () => 0)
   const listenersBound = useState<boolean>('ima-network-listeners-bound', () => false)
 
+  let inFlightInitPromise: Promise<void> | null = null
+
   function bindNetworkListeners(): void {
     if (!import.meta.client || listenersBound.value) {
       return
@@ -55,7 +58,8 @@ export function useMerapiReport() {
       if (bundle.value.origin === 'online') {
         bundle.value = {
           ...bundle.value,
-          origin: 'offline-cache'
+          origin: 'offline-cache',
+          isStale: isRecordStale(bundle.value.official)
         }
       }
       liveAnnouncement.value =
@@ -68,7 +72,11 @@ export function useMerapiReport() {
     options: { force?: boolean; isManual?: boolean } = {}
   ): Promise<boolean> {
     const params = new URLSearchParams()
-    if (cachedRecord?.official.reportId) {
+    if (
+      cachedRecord &&
+      SERVER_REPORT_ID_PATTERN.test(cachedRecord.official.reportId) &&
+      cachedRecord.explanation.source === 'ai'
+    ) {
       params.set('cachedReportId', cachedRecord.official.reportId)
     }
     if (options.force) {
@@ -107,7 +115,20 @@ export function useMerapiReport() {
       }
       return true
     } catch {
-      if (cachedRecord) {
+      const hasValidLiveReport =
+        bundle.value.origin === 'online' &&
+        bundle.value.official.reportId !== SIMULATION_MERAPI_BUNDLE.official.reportId
+
+      if (hasValidLiveReport) {
+        bundle.value = {
+          ...bundle.value,
+          origin: navigator.onLine ? 'online' : 'offline-cache',
+          isStale: isRecordStale(bundle.value.official)
+        }
+        lastErrorNotice.value =
+          'Pembaruan langsung dari server MAGMA belum berhasil. Tetap menampilkan laporan resmi yang sudah dimuat.'
+        sendConnectionTelemetry(navigator.onLine ? 'online' : 'offline-cache')
+      } else if (cachedRecord) {
         bundle.value = {
           origin: 'offline-cache',
           official: cachedRecord.official,
@@ -140,12 +161,33 @@ export function useMerapiReport() {
     if (isInitialized.value) {
       return
     }
+    if (inFlightInitPromise) {
+      return inFlightInitPromise
+    }
 
-    isLoading.value = true
-    try {
-      const cached = await loadLatestReportPair()
+    inFlightInitPromise = (async () => {
+      isLoading.value = true
+      try {
+        const cached = await loadLatestReportPair()
 
-      if (!navigator.onLine) {
+        if (!navigator.onLine) {
+          if (cached) {
+            bundle.value = {
+              origin: 'offline-cache',
+              official: cached.record.official,
+              explanation: cached.record.explanation,
+              syncedAtIso: cached.record.syncedAtIso,
+              isStale: cached.isStale
+            }
+            sendConnectionTelemetry('offline-cache')
+          } else {
+            bundle.value = { ...SIMULATION_MERAPI_BUNDLE }
+            sendConnectionTelemetry('offline-simulation')
+          }
+          isInitialized.value = true
+          return
+        }
+
         if (cached) {
           bundle.value = {
             origin: 'offline-cache',
@@ -154,35 +196,22 @@ export function useMerapiReport() {
             syncedAtIso: cached.record.syncedAtIso,
             isStale: cached.isStale
           }
-          sendConnectionTelemetry('offline-cache')
-        } else {
-          bundle.value = { ...SIMULATION_MERAPI_BUNDLE }
-          sendConnectionTelemetry('offline-simulation')
         }
+
+        lastSyncAttemptMs.value = Date.now()
+        await syncFromServer(cached?.record ?? null, { isManual: false })
         isInitialized.value = true
-        return
+      } finally {
+        isLoading.value = false
+        inFlightInitPromise = null
       }
+    })()
 
-      if (cached) {
-        bundle.value = {
-          origin: 'offline-cache',
-          official: cached.record.official,
-          explanation: cached.record.explanation,
-          syncedAtIso: cached.record.syncedAtIso,
-          isStale: cached.isStale
-        }
-      }
-
-      lastSyncAttemptMs.value = Date.now()
-      await syncFromServer(cached?.record ?? null, { isManual: false })
-      isInitialized.value = true
-    } finally {
-      isLoading.value = false
-    }
+    return inFlightInitPromise
   }
 
   async function refreshReport(): Promise<void> {
-    if (!import.meta.client || isRefreshing.value) {
+    if (!import.meta.client || isLoading.value || isRefreshing.value) {
       return
     }
 

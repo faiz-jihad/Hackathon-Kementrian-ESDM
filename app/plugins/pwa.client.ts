@@ -3,6 +3,49 @@ export interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
 }
 
+function collectRuntimeAssetUrls(): string[] {
+  const origin = window.location.origin
+  const urls = new Set<string>()
+
+  for (const entry of performance.getEntriesByType('resource')) {
+    if (entry.name.startsWith(origin)) {
+      const path = entry.name.slice(origin.length)
+      if (path.startsWith('/_nuxt/') || path.startsWith('/icons/')) {
+        urls.add(path)
+      }
+    }
+  }
+
+  for (const el of document.querySelectorAll('script[src], link[rel="stylesheet"][href], link[rel="modulepreload"][href]')) {
+    const raw = el.getAttribute('src') || el.getAttribute('href')
+    if (raw && raw.startsWith('/_nuxt/')) {
+      urls.add(raw)
+    }
+  }
+
+  return Array.from(urls)
+}
+
+async function registerServiceWorker(): Promise<void> {
+  if (!('serviceWorker' in navigator)) {
+    return
+  }
+
+  try {
+    await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+    const registration = await navigator.serviceWorker.ready
+    const activeWorker = registration.active || navigator.serviceWorker.controller
+    if (activeWorker) {
+      activeWorker.postMessage({
+        type: 'CACHE_URLS',
+        urls: collectRuntimeAssetUrls()
+      })
+    }
+  } catch {
+    // Non-fatal: app still works online and with IndexedDB/simulation fallback.
+  }
+}
+
 export default defineNuxtPlugin(() => {
   const deferredPrompt = useState<BeforeInstallPromptEvent | null>('pwa-install-prompt', () => null)
   const isInstalled = useState<boolean>('pwa-installed', () => false)
@@ -25,11 +68,11 @@ export default defineNuxtPlugin(() => {
     isInstalled.value = true
   })
 
-  if ('serviceWorker' in navigator) {
+  if (document.readyState === 'complete') {
+    registerServiceWorker()
+  } else {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
-        // Non-fatal: app still works online and with IndexedDB/simulation fallback.
-      })
-    })
+      registerServiceWorker()
+    }, { once: true })
   }
 })

@@ -36,6 +36,17 @@ test('validateAiExplanation accepts valid structured JSON and fenced JSON', () =
 
   const res2 = validateAiExplanation(`\`\`\`json\n${validJson}\n\`\`\``, officialSample)
   assert.equal(res2.ok, true)
+
+  const decimalAndWaspada = JSON.stringify({
+    points: [
+      {
+        icon: 'volcano',
+        label: 'Guguran lava 1.5 km',
+        text: 'Terjadi guguran lava sejauh 1.5 km pada suhu 19.0°C dan warga diminta tetap waspada.'
+      }
+    ]
+  })
+  assert.equal(validateAiExplanation(decimalAndWaspada, officialSample).ok, true)
 })
 
 test('validateAiExplanation rejects malformed JSON, empty/excess points, and long multi-sentence text', () => {
@@ -89,6 +100,17 @@ test('validateAiExplanation rejects official field injection, status alteration,
     ]
   })
   assert.equal(validateAiExplanation(unsafeAdvice, officialSample).ok, false)
+
+  const htmlTagInjection = JSON.stringify({
+    points: [
+      {
+        icon: 'info',
+        label: 'Info <script>alert(1)</script>',
+        text: 'Asap kawah terlihat.'
+      }
+    ]
+  })
+  assert.equal(validateAiExplanation(htmlTagInjection, officialSample).ok, false)
 })
 
 test('buildStaticFallbackExplanation provides valid templates for levels 1 to 4', () => {

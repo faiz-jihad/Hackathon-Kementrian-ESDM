@@ -11,7 +11,12 @@ test('telemetry records anonymous counters and rejects invalid payloads', () => 
 
   assert.equal(recordTelemetryEvent(null), null)
   assert.equal(recordTelemetryEvent({ type: 'mode_select', mode: 'unknown' }), null)
+  assert.equal(recordTelemetryEvent({ type: 'mode_select', mode: 'tuli', gps: -7.5 }), null)
   assert.equal(recordTelemetryEvent({ type: 'gps', lat: -7.5 }), null)
+  assert.equal(
+    recordTelemetryEvent({ type: 'ai_outcome', outcome: 'success' }, { allowServerEvents: false }),
+    null
+  )
 
   recordTelemetryEvent({ type: 'mode_select', mode: 'tuli' })
   recordTelemetryEvent({ type: 'mode_select', mode: 'netra' })

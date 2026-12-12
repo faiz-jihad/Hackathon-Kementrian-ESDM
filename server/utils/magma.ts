@@ -13,6 +13,7 @@ export const DISCLAIMER_TEXT = 'Aplikasi ini bukan kanal peringatan resmi PVMBG.
 const MERAPI_LAT = '-7.542'
 const MERAPI_LNG = '110.442'
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
 const INDONESIAN_MONTHS = [
   'Januari',
   'Februari',
@@ -54,12 +55,14 @@ let cachedReport: ReportCacheEntry | null = null
 let cachedLocation: LocationCacheEntry | null = null
 let lastUpstreamCallMs = 0
 let rateLimitUntilMs = 0
+let inFlightReportPromise: Promise<OfficialMerapiReport> | null = null
 
 export function resetMagmaCacheForTesting(): void {
   cachedReport = null
   cachedLocation = null
   lastUpstreamCallMs = 0
   rateLimitUntilMs = 0
+  inFlightReportPromise = null
 }
 
 export function statusNumberToLabel(level: ActivityLevel): string {
@@ -90,8 +93,17 @@ export function decodeSafeHtmlEntities(text: string): string {
     .trim()
 }
 
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  const check = new Date(Date.UTC(year, month - 1, day))
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+  )
+}
+
 export function formatDateIndonesian(dateStr: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim())
+  const match = DATE_PATTERN.exec(dateStr.trim())
   if (!match) {
     return dateStr
   }
@@ -99,7 +111,7 @@ export function formatDateIndonesian(dateStr: string): string {
   const monthIndex = Number(match[2]) - 1
   const day = Number(match[3])
   const monthName = INDONESIAN_MONTHS[monthIndex]
-  if (!monthName || day < 1 || day > 31) {
+  if (!monthName || !isValidCalendarDate(year, monthIndex + 1, day)) {
     return dateStr
   }
   return `${day} ${monthName} ${year}`
@@ -182,6 +194,10 @@ export function isTokenExpired(expiresAt: string, nowMs = Date.now()): boolean {
   const year = Number(match[1])
   const month = Number(match[2])
   const day = Number(match[3])
+  if (!isValidCalendarDate(year, month, day)) {
+    return true
+  }
+
   const hasTime = match[4] !== undefined
   let expiryMs: number
   if (!hasTime) {
@@ -190,7 +206,19 @@ export function isTokenExpired(expiresAt: string, nowMs = Date.now()): boolean {
     const hour = Number(match[4])
     const minute = Number(match[5])
     const second = Number(match[6])
+    if (hour > 23 || minute > 59 || second > 59) {
+      return true
+    }
+
     const tz = match[7] || ''
+    if (tz && tz !== 'Z') {
+      const tzHours = Number(tz.slice(1, 3))
+      const tzMinutes = Number(tz.slice(4, 6))
+      if (tzHours > 23 || tzMinutes > 59) {
+        return true
+      }
+    }
+
     if (hour === 0 && minute === 0 && second === 0 && !tz) {
       expiryMs = Date.UTC(year, month - 1, day + 1, 0, 0, 0)
     } else if (tz) {
@@ -200,6 +228,18 @@ export function isTokenExpired(expiresAt: string, nowMs = Date.now()): boolean {
     }
   }
   return Number.isNaN(expiryMs) || nowMs >= expiryMs
+}
+
+function parseActivityLevel(rawStatus: unknown): ActivityLevel | null {
+  if (typeof rawStatus === 'number') {
+    return Number.isInteger(rawStatus) && rawStatus >= 1 && rawStatus <= 4
+      ? (rawStatus as ActivityLevel)
+      : null
+  }
+  if (typeof rawStatus === 'string' && /^[1-4]$/.test(rawStatus.trim())) {
+    return Number(rawStatus.trim()) as ActivityLevel
+  }
+  return null
 }
 
 export function normalizeMagmaVarItem(rawItem: unknown, locationRemark?: string | null): OfficialMerapiReport {
@@ -220,14 +260,21 @@ export function normalizeMagmaVarItem(rawItem: unknown, locationRemark?: string 
     throw new MagmaUpstreamError('Nama gunung pada respons MAGMA tidak tersedia.', 502)
   }
 
-  const statusNum = Number(gunung.status)
-  if (!Number.isInteger(statusNum) || statusNum < 1 || statusNum > 4) {
+  const activityLevel = parseActivityLevel(gunung.status)
+  if (activityLevel === null) {
     throw new MagmaUpstreamError('Level aktivitas gunung api dari MAGMA tidak valid.', 502)
   }
-  const activityLevel = statusNum as ActivityLevel
 
   if (!isNonEmptyString(laporan.tanggal) || !isNonEmptyString(laporan.noticenumber)) {
     throw new MagmaUpstreamError('Tanggal atau nomor laporan MAGMA tidak lengkap.', 502)
+  }
+
+  const dateMatch = DATE_PATTERN.exec(laporan.tanggal.trim())
+  if (
+    !dateMatch ||
+    !isValidCalendarDate(Number(dateMatch[1]), Number(dateMatch[2]), Number(dateMatch[3]))
+  ) {
+    throw new MagmaUpstreamError('Format tanggal laporan MAGMA tidak valid.', 502)
   }
 
   if (!isNonEmptyString(laporan.rekomendasi)) {
@@ -326,13 +373,18 @@ function extractFirstVarItem(payload: unknown): unknown {
   return null
 }
 
-function parseRetryAfterSeconds(headerVal: string | null): number {
-  if (!headerVal) {
+export function parseRetryAfterSeconds(headerVal: string | null, nowMs = Date.now()): number {
+  if (!headerVal || !headerVal.trim()) {
     return 60
   }
-  const numeric = Number(headerVal.trim())
+  const trimmed = headerVal.trim()
+  const numeric = Number(trimmed)
   if (Number.isFinite(numeric) && numeric > 0) {
     return Math.ceil(numeric)
+  }
+  const dateMs = Date.parse(trimmed)
+  if (!Number.isNaN(dateMs)) {
+    return Math.max(1, Math.ceil((dateMs - nowMs) / 1000))
   }
   return 60
 }
@@ -340,17 +392,22 @@ function parseRetryAfterSeconds(headerVal: string | null): number {
 async function fetchLocationHazardRemark(
   baseUrl: string,
   fetchImpl: typeof fetch,
-  nowMs: number
+  nowMs: number,
+  timeoutMs: number
 ): Promise<string | null> {
   if (cachedLocation && nowMs - cachedLocation.fetchedAtMs < LOCATION_CACHE_TTL_MS) {
     return cachedLocation.remark
+  }
+  if (timeoutMs <= 250) {
+    return cachedLocation?.remark ?? null
   }
 
   try {
     const url = `${baseUrl}/public/geohazard/my-location?lat=${MERAPI_LAT}&lng=${MERAPI_LNG}`
     const response = await fetchImpl(url, {
       headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(4000)
+      redirect: 'manual',
+      signal: AbortSignal.timeout(Math.min(4000, timeoutMs))
     })
     if (!response.ok) {
       return cachedLocation?.remark ?? null
@@ -412,70 +469,97 @@ export async function fetchLatestMerapiFromMagma(options: FetchMagmaOptions): Pr
     )
   }
 
-  if (cachedReport && nowMs - lastUpstreamCallMs < MIN_POLL_COOLDOWN_MS) {
-    return cachedReport.report
+  if (inFlightReportPromise) {
+    return inFlightReportPromise
+  }
+
+  if (lastUpstreamCallMs > 0 && nowMs - lastUpstreamCallMs < MIN_POLL_COOLDOWN_MS) {
+    if (cachedReport) {
+      return cachedReport.report
+    }
+    const waitSec = Math.max(1, Math.ceil((MIN_POLL_COOLDOWN_MS - (nowMs - lastUpstreamCallMs)) / 1000))
+    throw new MagmaUpstreamError(
+      'Permintaan ke MAGMA API terlalu cepat. Harap tunggu minimal 3 detik.',
+      429,
+      waitSec
+    )
   }
 
   lastUpstreamCallMs = nowMs
+  const startedWallMs = Date.now()
 
-  let response: Response
-  try {
-    response = await fetchImpl(`${baseUrl}/v2/volcano/var/${MERAPI_CODE}`, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${options.token.trim()}`
-      },
-      redirect: 'manual',
-      signal: AbortSignal.timeout(MAGMA_TIMEOUT_MS)
-    })
-  } catch (err) {
-    const isTimeout =
-      err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
-    throw new MagmaUpstreamError(
-      isTimeout
-        ? 'Permintaan ke MAGMA API melebihi batas waktu 8 detik.'
-        : 'Gagal menghubungi server MAGMA Indonesia.',
-      isTimeout ? 504 : 502
-    )
+  const runFetch = async (): Promise<OfficialMerapiReport> => {
+    let response: Response
+    try {
+      response = await fetchImpl(`${baseUrl}/v2/volcano/var/${MERAPI_CODE}`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${options.token.trim()}`
+        },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(MAGMA_TIMEOUT_MS)
+      })
+    } catch (err) {
+      const isTimeout =
+        err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+      throw new MagmaUpstreamError(
+        isTimeout
+          ? 'Permintaan ke MAGMA API melebihi batas waktu 8 detik.'
+          : 'Gagal menghubungi server MAGMA Indonesia.',
+        isTimeout ? 504 : 502
+      )
+    }
+
+    if (response.status >= 300 && response.status < 400) {
+      throw new MagmaUpstreamError('Server MAGMA mengembalikan redirect yang tidak diizinkan.', 502)
+    }
+
+    if (response.status === 429) {
+      const retryAfter = parseRetryAfterSeconds(response.headers.get('retry-after'), nowMs)
+      rateLimitUntilMs = nowMs + retryAfter * 1000
+      throw new MagmaUpstreamError(
+        'MAGMA API membatasi laju permintaan sementara.',
+        429,
+        retryAfter
+      )
+    }
+
+    if (!response.ok) {
+      throw new MagmaUpstreamError(
+        `MAGMA API mengembalikan status HTTP ${response.status}.`,
+        response.status >= 500 ? 502 : 503
+      )
+    }
+
+    let payload: unknown
+    try {
+      payload = await response.json()
+    } catch {
+      throw new MagmaUpstreamError('Respons JSON dari MAGMA API tidak dapat dibaca.', 502)
+    }
+
+    const firstItem = extractFirstVarItem(payload)
+    if (!firstItem) {
+      throw new MagmaUpstreamError('Belum ada laporan aktivitas Gunung Merapi dari MAGMA API.', 502)
+    }
+
+    const elapsedMs = Math.max(0, Date.now() - startedWallMs)
+    const remainingBudgetMs = Math.max(0, MAGMA_TIMEOUT_MS - elapsedMs)
+    const locationRemark = await fetchLocationHazardRemark(baseUrl, fetchImpl, nowMs, remainingBudgetMs)
+    const normalized = normalizeMagmaVarItem(firstItem, locationRemark)
+
+    cachedReport = {
+      report: normalized,
+      fetchedAtMs: nowMs
+    }
+
+    return normalized
   }
 
-  if (response.status === 429) {
-    const retryAfter = parseRetryAfterSeconds(response.headers.get('retry-after'))
-    rateLimitUntilMs = nowMs + retryAfter * 1000
-    throw new MagmaUpstreamError(
-      'MAGMA API membatasi laju permintaan sementara.',
-      429,
-      retryAfter
-    )
-  }
+  inFlightReportPromise = runFetch().finally(() => {
+    inFlightReportPromise = null
+  })
 
-  if (!response.ok) {
-    throw new MagmaUpstreamError(
-      `MAGMA API mengembalikan status HTTP ${response.status}.`,
-      response.status >= 500 ? 502 : 503
-    )
-  }
-
-  let payload: unknown
-  try {
-    payload = await response.json()
-  } catch {
-    throw new MagmaUpstreamError('Respons JSON dari MAGMA API tidak dapat dibaca.', 502)
-  }
-
-  const firstItem = extractFirstVarItem(payload)
-  if (!firstItem) {
-    throw new MagmaUpstreamError('Belum ada laporan aktivitas Gunung Merapi dari MAGMA API.', 502)
-  }
-
-  const locationRemark = await fetchLocationHazardRemark(baseUrl, fetchImpl, nowMs)
-  const normalized = normalizeMagmaVarItem(firstItem, locationRemark)
-
-  cachedReport = {
-    report: normalized,
-    fetchedAtMs: nowMs
-  }
-
-  return normalized
+  return inFlightReportPromise
 }

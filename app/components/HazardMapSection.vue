@@ -13,7 +13,7 @@ const selectedLayer = ref<WmsLayerKey>('pmbgi:KRB_GA_2023_KSP')
 const failedTileCount = ref(0)
 
 const tiles = computed(() => {
-  if (!meta.value) {
+  if (!meta.value || meta.value.isExpired) {
     return []
   }
   const list: Array<{ x: number; y: number; src: string }> = []
@@ -50,7 +50,7 @@ async function loadMeta(): Promise<void> {
 
 function toggleSection(): void {
   isExpanded.value = !isExpanded.value
-  if (isExpanded.value && !meta.value) {
+  if (isExpanded.value && (!meta.value || metaError.value)) {
     loadMeta()
   }
 }
@@ -59,6 +59,15 @@ function selectLayer(layer: WmsLayerKey): void {
   selectedLayer.value = layer
   failedTileCount.value = 0
 }
+
+watch(
+  () => props.isOnline,
+  (online) => {
+    if (online && isExpanded.value && (!meta.value || metaError.value || failedTileCount.value > 0)) {
+      loadMeta()
+    }
+  }
+)
 </script>
 
 <template>
@@ -102,55 +111,77 @@ function selectLayer(layer: WmsLayerKey): void {
         </div>
 
         <div v-else-if="metaError" class="alert alert-secondary border mb-0 text-dark" role="status">
-          {{ metaError }}
+          <p class="mb-2">
+            {{ metaError }}
+          </p>
+          <button
+            type="button"
+            class="btn btn-outline-primary btn-sm touch-target fw-semibold"
+            @click="loadMeta"
+          >
+            <i class="bi bi-arrow-clockwise me-1" aria-hidden="true" />
+            Coba Muat Ulang Peta
+          </button>
         </div>
 
         <div v-else-if="meta">
           <div v-if="meta.isExpired" class="alert alert-danger border mb-3 text-dark" role="status">
-            Cache tile peta sudah kedaluwarsa dan tidak ditampilkan sebagai data terkini.
-          </div>
-
-          <div class="d-flex flex-wrap gap-2 mb-3" role="group" aria-label="Pilih lapisan peta">
+            <p class="mb-2">
+              Cache tile peta sudah kedaluwarsa dan tidak ditampilkan sebagai data terkini.
+            </p>
             <button
-              v-for="layer in meta.layers"
-              :key="layer.key"
               type="button"
-              class="btn touch-target fw-semibold"
-              :class="selectedLayer === layer.key ? 'btn-primary' : 'btn-outline-primary'"
-              :aria-pressed="selectedLayer === layer.key"
-              @click="selectLayer(layer.key)"
+              class="btn btn-outline-dark btn-sm touch-target fw-semibold"
+              @click="loadMeta"
             >
-              {{ layer.label }}
+              <i class="bi bi-arrow-clockwise me-1" aria-hidden="true" />
+              Muat Ulang Metadata Peta
             </button>
           </div>
 
-          <div
-            v-if="failedTileCount > 0"
-            class="alert alert-warning border mb-3 small text-dark"
-            role="status"
-          >
-            Sebagian tile peta ({{ failedTileCount }}) gagal dimuat dari layanan WMS MAGMA.
-          </div>
-
-          <div class="wms-grid-viewport mb-3">
-            <div
-              class="wms-tile-grid mx-auto"
-              role="img"
-              :aria-label="`Grid peta ${selectedLayer === 'pmbgi:KRB_GA_2023_KSP' ? 'Kawasan Rawan Bencana' : 'Zona Rekomendasi'} Gunung Merapi pada zoom ${meta.zoom}`"
-            >
-              <img
-                v-for="tile in tiles"
-                :key="`${selectedLayer}-${tile.x}-${tile.y}`"
-                :src="tile.src"
-                width="96"
-                height="96"
-                alt=""
-                loading="lazy"
-                class="wms-tile-img"
-                @error="failedTileCount += 1"
+          <template v-else>
+            <div class="d-flex flex-wrap gap-2 mb-3" role="group" aria-label="Pilih lapisan peta">
+              <button
+                v-for="layer in meta.layers"
+                :key="layer.key"
+                type="button"
+                class="btn touch-target fw-semibold"
+                :class="selectedLayer === layer.key ? 'btn-primary' : 'btn-outline-primary'"
+                :aria-pressed="selectedLayer === layer.key"
+                @click="selectLayer(layer.key)"
               >
+                {{ layer.label }}
+              </button>
             </div>
-          </div>
+
+            <div
+              v-if="failedTileCount > 0"
+              class="alert alert-warning border mb-3 small text-dark"
+              role="status"
+            >
+              Sebagian tile peta ({{ failedTileCount }}) gagal dimuat dari layanan WMS MAGMA.
+            </div>
+
+            <div class="wms-grid-viewport mb-3">
+              <div
+                class="wms-tile-grid mx-auto"
+                role="img"
+                :aria-label="`Grid peta ${selectedLayer === 'pmbgi:KRB_GA_2023_KSP' ? 'Kawasan Rawan Bencana' : 'Zona Rekomendasi'} Gunung Merapi pada zoom ${meta.zoom}`"
+              >
+                <img
+                  v-for="tile in tiles"
+                  :key="`${selectedLayer}-${tile.x}-${tile.y}`"
+                  :src="tile.src"
+                  width="96"
+                  height="96"
+                  alt=""
+                  loading="lazy"
+                  class="wms-tile-img"
+                  @error="failedTileCount += 1"
+                >
+              </div>
+            </div>
+          </template>
 
           <p class="small text-secondary mb-1">
             <strong>Sumber Peta:</strong> {{ meta.sourceLabel }}

@@ -28,6 +28,7 @@ export function useMerapiTts() {
   const statusMessage = ref('')
 
   let activeVoice: SpeechSynthesisVoice | null = null
+  let utteranceGeneration = 0
 
   function refreshVoices(): void {
     if (!import.meta.client || !('speechSynthesis' in window)) {
@@ -46,7 +47,11 @@ export function useMerapiTts() {
       null
 
     activeVoice = idVoice
-    hasIndonesianVoice.value = Boolean(idVoice) || voices.length > 0
+    hasIndonesianVoice.value = Boolean(idVoice)
+
+    if (status.value !== 'idle') {
+      return
+    }
 
     if (voices.length > 0 && !idVoice) {
       statusMessage.value =
@@ -57,6 +62,7 @@ export function useMerapiTts() {
   }
 
   function stop(): void {
+    utteranceGeneration += 1
     if (import.meta.client && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel()
     }
@@ -70,7 +76,12 @@ export function useMerapiTts() {
       return
     }
 
+    const generation = ++utteranceGeneration
     window.speechSynthesis.cancel()
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume()
+    }
+
     const utterance = new SpeechSynthesisUtterance(buildMerapiNarrationText(bundle))
     utterance.lang = 'id-ID'
     if (activeVoice) {
@@ -79,26 +90,45 @@ export function useMerapiTts() {
     utterance.rate = speed.value === 'slow' ? 0.78 : 1.0
 
     utterance.onstart = () => {
+      if (generation !== utteranceGeneration) {
+        return
+      }
       status.value = 'playing'
       statusMessage.value = 'Sedang membacakan ringkasan laporan Gunung Merapi.'
     }
 
     utterance.onpause = () => {
+      if (generation !== utteranceGeneration) {
+        return
+      }
       status.value = 'paused'
       statusMessage.value = 'Pembacaan audio dijeda.'
     }
 
     utterance.onresume = () => {
+      if (generation !== utteranceGeneration) {
+        return
+      }
       status.value = 'playing'
       statusMessage.value = 'Melanjutkan pembacaan ringkasan laporan.'
     }
 
     utterance.onend = () => {
+      if (generation !== utteranceGeneration) {
+        return
+      }
       status.value = 'idle'
       statusMessage.value = 'Pembacaan ringkasan selesai.'
     }
 
-    utterance.onerror = () => {
+    utterance.onerror = (event) => {
+      if (generation !== utteranceGeneration) {
+        return
+      }
+      if (event.error === 'canceled' || event.error === 'interrupted') {
+        status.value = 'idle'
+        return
+      }
       status.value = 'idle'
       statusMessage.value =
         'Pembacaan audio tidak dapat dimulai. Anda dapat tetap menggunakan screen reader perangkat.'
@@ -114,6 +144,10 @@ export function useMerapiTts() {
 
   function togglePauseResume(): void {
     if (!import.meta.client || !('speechSynthesis' in window)) {
+      return
+    }
+    if (!window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
+      status.value = 'idle'
       return
     }
     if (status.value === 'playing') {

@@ -27,6 +27,44 @@ self.addEventListener('activate', (event) => {
   )
 })
 
+self.addEventListener('message', (event) => {
+  if (!event.data || event.data.type !== 'CACHE_URLS' || !Array.isArray(event.data.urls)) {
+    return
+  }
+
+  const safeUrls = event.data.urls.filter(
+    (rawUrl) =>
+      typeof rawUrl === 'string' &&
+      rawUrl.startsWith('/') &&
+      !rawUrl.startsWith('/api/')
+  )
+
+  if (safeUrls.length === 0) {
+    return
+  }
+
+  event.waitUntil(
+    caches.open(ASSET_CACHE).then(async (cache) => {
+      await Promise.all(
+        safeUrls.map(async (assetUrl) => {
+          const existing = await cache.match(assetUrl)
+          if (existing) {
+            return
+          }
+          try {
+            const response = await fetch(assetUrl)
+            if (response.ok) {
+              await cache.put(assetUrl, response)
+            }
+          } catch {
+            // Ignore transient asset precache errors while offline.
+          }
+        })
+      )
+    })
+  )
+})
+
 self.addEventListener('fetch', (event) => {
   const request = event.request
   if (request.method !== 'GET') {
@@ -70,26 +108,26 @@ self.addEventListener('fetch', (event) => {
     /\.(?:css|js|woff2?|png|svg|ico)$/i.test(url.pathname)
 
   if (isStaticAsset) {
-    event.respondWith(
-      caches.open(ASSET_CACHE).then(async (cache) => {
-        const cached = await cache.match(request)
-        const networkPromise = fetch(request)
-          .then((response) => {
-            if (response.ok) {
-              cache.put(request, response.clone()).catch(() => {})
-            }
-            return response
-          })
-          .catch(() => null)
+    const networkRevalidate = caches.open(ASSET_CACHE).then(async (cache) => {
+      const response = await fetch(request)
+      if (response.ok) {
+        await cache.put(request, response.clone())
+      }
+      return response
+    })
 
-        if (cached) {
-          event.waitUntil(networkPromise)
-          return cached
-        }
+    const responsePromise = caches.match(request).then(async (cached) => {
+      if (cached) {
+        return cached
+      }
+      try {
+        return await networkRevalidate
+      } catch {
+        return new Response('Offline', { status: 503, statusText: 'Offline' })
+      }
+    })
 
-        const networkResponse = await networkPromise
-        return networkResponse || new Response('Offline', { status: 503, statusText: 'Offline' })
-      })
-    )
+    event.respondWith(responsePromise)
+    event.waitUntil(networkRevalidate.catch(() => {}))
   }
 })

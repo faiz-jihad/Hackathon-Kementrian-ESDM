@@ -26,31 +26,45 @@ export function resetTelemetryForTesting(): void {
   summary = createInitialSummary()
 }
 
-export function isValidTelemetryEvent(payload: unknown): payload is TelemetryEventPayload {
+export function isValidTelemetryEvent(
+  payload: unknown,
+  { allowServerEvents = true }: { allowServerEvents?: boolean } = {}
+): payload is TelemetryEventPayload {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return false
   }
   const obj = payload as Record<string, unknown>
+  const keys = Object.keys(obj)
+  if (keys.length !== 2) {
+    return false
+  }
 
   if (obj.type === 'mode_select') {
-    return obj.mode === 'tuli' || obj.mode === 'netra'
+    return keys.includes('mode') && (obj.mode === 'tuli' || obj.mode === 'netra')
   }
   if (obj.type === 'connection_access') {
     return (
-      obj.origin === 'online' ||
-      obj.origin === 'offline-cache' ||
-      obj.origin === 'offline-simulation'
+      keys.includes('origin') &&
+      (obj.origin === 'online' ||
+        obj.origin === 'offline-cache' ||
+        obj.origin === 'offline-simulation')
     )
   }
-  if (obj.type === 'ai_outcome') {
-    return obj.outcome === 'success' || obj.outcome === 'fallback' || obj.outcome === 'cacheHit'
+  if (allowServerEvents && obj.type === 'ai_outcome') {
+    return (
+      keys.includes('outcome') &&
+      (obj.outcome === 'success' || obj.outcome === 'fallback' || obj.outcome === 'cacheHit')
+    )
   }
 
   return false
 }
 
-export function recordTelemetryEvent(payload: unknown): TelemetrySummary | null {
-  if (!isValidTelemetryEvent(payload)) {
+export function recordTelemetryEvent(
+  payload: unknown,
+  options: { allowServerEvents?: boolean } = {}
+): TelemetrySummary | null {
+  if (!isValidTelemetryEvent(payload, options)) {
     return null
   }
 

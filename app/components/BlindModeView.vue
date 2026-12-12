@@ -7,9 +7,23 @@ const props = defineProps<{
 
 const tts = useMerapiTts()
 const showFullOfficial = ref(false)
+const EMPTY_REPORTER_SENTINEL = 'Tidak ada keterangan tambahan dari laporan resmi'
 
 const pauseResumeLabel = computed(() =>
   tts.status.value === 'paused' ? 'Lanjutkan' : 'Jeda'
+)
+
+const reporterLabel = computed(() =>
+  props.bundle.official.reporter === EMPTY_REPORTER_SENTINEL
+    ? 'Petugas penyusun laporan tidak tercantum pada laporan resmi.'
+    : `Petugas penyusun laporan: ${props.bundle.official.reporter}`
+)
+
+watch(
+  () => props.bundle.official.reportId,
+  () => {
+    tts.stop()
+  }
 )
 
 defineExpose({
@@ -18,7 +32,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="pb-4">
+  <div class="pb-2">
     <section class="mb-4" aria-labelledby="heading-netra-utama">
       <h1 id="heading-netra-utama" class="h2 fw-bold mb-2">
         {{ bundle.official.volcanoName }} — {{ bundle.official.activityStatusLabel }}
@@ -47,7 +61,6 @@ defineExpose({
                 ? 'Sedang memutar ringkasan laporan Gunung Merapi'
                 : 'Putar Ringkasan laporan Gunung Merapi dalam bahasa Indonesia'
             "
-            :aria-pressed="tts.status.value === 'playing'"
             @click="tts.play(props.bundle)"
           >
             <i class="bi bi-play-fill me-1" aria-hidden="true" />
@@ -63,7 +76,6 @@ defineExpose({
                 ? 'Lanjutkan pembacaan audio ringkasan'
                 : 'Jeda pembacaan audio ringkasan'
             "
-            :aria-pressed="tts.status.value === 'paused'"
             @click="tts.togglePauseResume()"
           >
             <i
@@ -188,9 +200,9 @@ defineExpose({
           :class="{ show: showFullOfficial }"
         >
           <p class="small text-secondary mb-2">
-            Petugas penyusun laporan: {{ bundle.official.reporter }}
+            {{ reporterLabel }}
           </p>
-          <pre class="official-verbatim-text bg-light p-3 rounded border mb-0 font-sans">{{ bundle.official.technicalNarration.fullOfficialText }}</pre>
+          <pre class="official-verbatim-text bg-light p-3 rounded border mb-0">{{ bundle.official.technicalNarration.fullOfficialText }}</pre>
         </div>
       </div>
     </section>
@@ -211,11 +223,5 @@ defineExpose({
         </p>
       </div>
     </section>
-
-    <footer class="border-top pt-3 small text-secondary">
-      <p class="mb-0">
-        Inclusive Merapi Assistant — {{ bundle.official.sourceLabel }}. {{ bundle.official.disclaimer }}
-      </p>
-    </footer>
   </div>
 </template>

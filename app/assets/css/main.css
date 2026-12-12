@@ -5,6 +5,9 @@
   --bs-body-line-height: 1.6;
   --bs-body-color: #111827;
   --bs-body-bg: #f8fafc;
+  --bs-secondary: #475569;
+  --bs-secondary-rgb: 71, 85, 105;
+  --bs-secondary-color: #475569;
   --bs-primary: #0b3d91;
   --bs-primary-rgb: 11, 61, 145;
   --bs-link-color: #0b3d91;
@@ -34,6 +37,8 @@ body {
   --bs-btn-hover-border-color: #082d6b;
   --bs-btn-active-bg: #06214f;
   --bs-btn-active-border-color: #06214f;
+  --bs-btn-disabled-bg: #1e40af;
+  --bs-btn-disabled-border-color: #1e40af;
 }
 
 .btn-outline-primary {
@@ -42,12 +47,18 @@ body {
   --bs-btn-hover-bg: #0b3d91;
   --bs-btn-hover-border-color: #0b3d91;
   --bs-btn-hover-color: #ffffff;
+  --bs-btn-active-bg: #082d6b;
+  --bs-btn-active-border-color: #082d6b;
+  --bs-btn-active-color: #ffffff;
 }
 
 a:focus-visible,
 button:focus-visible,
 summary:focus-visible,
-[tabindex]:focus-visible {
+[tabindex]:focus-visible,
+.btn:focus-visible,
+.btn-link:focus-visible,
+.mode-choice-card:focus-visible {
   outline: 3px solid #0b3d91;
   outline-offset: 2px;
   box-shadow: 0 0 0 4px rgba(250, 204, 21, 0.75);
@@ -92,19 +103,19 @@ summary:focus-visible,
 }
 
 .mode-choice-card {
-  border: 2px solid #cbd5e1;
+  border: 2px solid #475569;
   background-color: #ffffff;
   color: #111827;
   transition: border-color 0.15s ease-in-out, background-color 0.15s ease-in-out;
 }
 
-.mode-choice-card:hover,
-.mode-choice-card:focus-visible {
+.mode-choice-card:hover {
   border-color: #0b3d91;
   background-color: #eff6ff;
 }
 
 .official-verbatim-text {
+  font-family: var(--bs-font-sans-serif);
   white-space: pre-line;
   overflow-wrap: anywhere;
 }

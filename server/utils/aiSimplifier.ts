@@ -17,6 +17,7 @@ const SYSTEM_PROMPT = [
   '5. Jumlah poin minimal 3 dan maksimal 5. Setiap poin maksimal 2 kalimat.'
 ].join('\n')
 
+const MAX_EXPLANATION_CACHE_ENTRIES = 50
 const validatedExplanationCache = new Map<string, SimplifiedExplanation>()
 
 export function resetAiExplanationCacheForTesting(): void {
@@ -110,6 +111,12 @@ export async function simplifyMerapiReport(
       generatedAtIso: new Date().toISOString()
     }
 
+    if (validatedExplanationCache.size >= MAX_EXPLANATION_CACHE_ENTRIES) {
+      const oldestKey = validatedExplanationCache.keys().next().value
+      if (oldestKey) {
+        validatedExplanationCache.delete(oldestKey)
+      }
+    }
     validatedExplanationCache.set(official.reportId, validExplanation)
     return validExplanation
   } catch (err) {

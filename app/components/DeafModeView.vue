@@ -7,6 +7,7 @@ const props = defineProps<{
 }>()
 
 const showFullOfficial = ref(false)
+const EMPTY_REPORTER_SENTINEL = 'Tidak ada keterangan tambahan dari laporan resmi'
 
 const LEVEL_ICON: Record<ActivityLevel, string> = {
   1: 'bi-check-circle-fill',
@@ -25,6 +26,11 @@ const POINT_ICON_MAP: Record<PointIcon, string> = {
 
 const statusClass = computed(() => `merapi-level-${props.bundle.official.activityLevel}`)
 const statusIcon = computed(() => LEVEL_ICON[props.bundle.official.activityLevel])
+const reporterLabel = computed(() =>
+  props.bundle.official.reporter === EMPTY_REPORTER_SENTINEL
+    ? 'Petugas penyusun laporan tidak tercantum pada laporan resmi.'
+    : `Petugas penyusun laporan: ${props.bundle.official.reporter}`
+)
 
 function getPointIconClass(icon: PointIcon): string {
   return POINT_ICON_MAP[icon] ?? 'bi-info-circle-fill'
@@ -32,13 +38,13 @@ function getPointIconClass(icon: PointIcon): string {
 </script>
 
 <template>
-  <div class="pb-4">
+  <div class="pb-2">
     <section
       class="rounded-3 p-4 mb-4 shadow-sm"
       :class="statusClass"
       aria-labelledby="heading-status-merapi"
     >
-      <p class="small text-uppercase fw-bold mb-1 opacity-90">
+      <p class="small text-uppercase fw-bold mb-1">
         Status Resmi PVMBG
       </p>
       <h1 id="heading-status-merapi" class="h2 fw-bold mb-3 d-flex flex-wrap align-items-center gap-2">
@@ -161,22 +167,13 @@ function getPointIconClass(icon: PointIcon): string {
       >
         <div class="card-body">
           <p class="small text-secondary mb-2">
-            Petugas penyusun laporan: {{ bundle.official.reporter }}
+            {{ reporterLabel }}
           </p>
-          <pre class="official-verbatim-text bg-light p-3 rounded border mb-0 font-sans">{{ bundle.official.technicalNarration.fullOfficialText }}</pre>
+          <pre class="official-verbatim-text bg-light p-3 rounded border mb-0">{{ bundle.official.technicalNarration.fullOfficialText }}</pre>
         </div>
       </div>
     </section>
 
     <HazardMapSection :is-online="isOnline" />
-
-    <footer class="border-top pt-3 small text-secondary">
-      <p class="mb-1 fw-semibold text-dark">
-        Sumber informasi: {{ bundle.official.sourceLabel }} · Waktu laporan: {{ bundle.official.reportTimeWib }}
-      </p>
-      <p class="mb-0">
-        {{ bundle.official.disclaimer }}
-      </p>
-    </footer>
   </div>
 </template>

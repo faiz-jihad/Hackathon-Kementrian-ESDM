@@ -4,6 +4,7 @@ import type { BeforeInstallPromptEvent } from '../plugins/pwa.client'
 
 const props = defineProps<{
   mode: AccessibilityMode
+  isLoading: boolean
   isRefreshing: boolean
   isOnline: boolean
 }>()
@@ -56,7 +57,7 @@ async function handleInstall(): Promise<void> {
           <button
             type="button"
             class="btn btn-outline-primary touch-target fw-semibold"
-            :disabled="isRefreshing"
+            :disabled="isLoading || isRefreshing"
             :aria-label="
               isOnline
                 ? 'Perbarui laporan Gunung Merapi terbaru dari server'
@@ -66,7 +67,7 @@ async function handleInstall(): Promise<void> {
           >
             <i
               class="bi me-1"
-              :class="isRefreshing ? 'bi-hourglass-split' : 'bi-arrow-clockwise'"
+              :class="isLoading || isRefreshing ? 'bi-hourglass-split' : 'bi-arrow-clockwise'"
               aria-hidden="true"
             />
             <span>{{ isRefreshing ? 'Memperbarui...' : 'Perbarui Laporan' }}</span>

@@ -22,22 +22,27 @@ const FORBIDDEN_TOP_LEVEL_KEYS = new Set([
 ])
 
 const LEVEL_MARKERS: Record<ActivityLevel, RegExp[]> = {
-  1: [/\blevel\s*(?:i|1)\b/i, /\bstatus\s+normal\b/i],
-  2: [/\blevel\s*(?:ii|2)\b/i, /\bwaspada\b/i],
-  3: [/\blevel\s*(?:iii|3)\b/i, /\bsiaga\b/i],
-  4: [/\blevel\s*(?:iv|4)\b/i, /\bawas\b/i]
+  1: [/\b(?:level|tingkat)\s*(?:i|1)\b/i, /\b(?:status|kondisi)\s+normal\b/i, /\bkembali\s+normal\b/i],
+  2: [/\b(?:level|tingkat)\s*(?:ii|2)\b/i, /\b(?:status|tingkat|level)\s+waspada\b/i],
+  3: [/\b(?:level|tingkat)\s*(?:iii|3)\b/i, /\b(?:status|tingkat|level)\s+siaga\b/i],
+  4: [/\b(?:level|tingkat)\s*(?:iv|4)\b/i, /\b(?:status|tingkat|level)\s+awas\b/i]
 }
 
 const CONTRADICTORY_CLAIMS: RegExp[] = [
   /\bstatus\s+(?:turun|naik|berubah|diturunkan|dinaikkan)\b/i,
-  /\b(?:turun|naik)\s+(?:ke|menjadi)\s+level\b/i,
+  /\b(?:turun|naik)\s+(?:ke|menjadi)\s+(?:level|tingkat)\b/i,
   /\baman\s+(?:untuk\s+)?didekati\b/i,
+  /\bsudah\s+aman\b/i,
+  /\bboleh\s+pulang\b/i,
   /\bboleh\s+(?:mendekat|mendekati|masuk|beraktivitas\s+di)\s+(?:kawah|zona\s+bahaya|daerah\s+bahaya|radius)\b/i,
   /\babaikan\s+(?:rekomendasi|imbauan|larangan|peringatan)\b/i,
   /\btidak\s+perlu\s+(?:waspada|mengungsi|khawatir|mematuhi)\b/i,
   /\bbebas\s+beraktivitas\s+di\s+(?:kawah|puncak|zona\s+bahaya)\b/i,
   /\btidak\s+berbahaya\b/i
 ]
+
+const HTML_TAG_PATTERN = /<[^>]+>/
+const CONTROL_CHAR_PATTERN = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/
 
 export type GuardrailValidationResult =
   | { ok: true; points: SimplifiedPoint[] }
@@ -50,7 +55,8 @@ function stripJsonCodeFences(rawText: string): string {
 }
 
 function countSentences(text: string): number {
-  const segments = text
+  const withoutDecimals = text.replace(/\d+[.,]\d+/g, '0')
+  const segments = withoutDecimals
     .split(/[.!?]+/)
     .map((part) => part.trim())
     .filter((part) => part.length > 0)
@@ -120,6 +126,15 @@ export function validateAiExplanation(
 
     if (!label || !text) {
       return { ok: false, reason: 'Label atau isi poin AI tidak boleh kosong.' }
+    }
+
+    if (
+      HTML_TAG_PATTERN.test(label) ||
+      HTML_TAG_PATTERN.test(text) ||
+      CONTROL_CHAR_PATTERN.test(label) ||
+      CONTROL_CHAR_PATTERN.test(text)
+    ) {
+      return { ok: false, reason: 'Keluaran AI mengandung tag HTML atau karakter kontrol tidak valid.' }
     }
 
     if (label.length > 90 || text.length > 300) {

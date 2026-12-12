@@ -41,9 +41,9 @@ export default defineNuxtConfig({
     magmaApiBaseUrl: 'https://vsi.esdm.go.id/data/api',
     magmaApiToken: '',
     magmaApiTokenExpiresAt: '',
-    aiBaseUrl: process.env.AI_BASE_URL || '',
-    aiApiKey: process.env.AI_API_KEY || '',
-    aiModel: process.env.AI_MODEL || ''
+    aiBaseUrl: '',
+    aiApiKey: '',
+    aiModel: ''
   },
   routeRules: {
     '/sw.js': {

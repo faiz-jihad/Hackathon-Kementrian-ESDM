@@ -1,5 +1,5 @@
 import type { WmsLayerKey, WmsLayerOption, WmsMetaResponse } from '../../shared/types/merapi'
-import { DISCLAIMER_TEXT, SOURCE_LABEL } from './magma.ts'
+import { DISCLAIMER_TEXT, SOURCE_LABEL, validateMagmaBaseUrl } from './magma.ts'
 
 export const WMS_ZOOM = 12
 export const WMS_TILE_SIZE = 256
@@ -14,8 +14,10 @@ export const WMS_GRID_BOUNDS = {
 
 export const WMS_CACHE_TTL_MS = 24 * 60 * 60 * 1000
 export const WMS_TIMEOUT_MS = 8000
+export const MAX_WMS_TILE_BYTES = 2 * 1024 * 1024
 
 const WEB_MERCATOR_HALF_CIRCUMFERENCE = 20037508.342789244
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 
 export const WMS_LAYER_OPTIONS: WmsLayerOption[] = [
   {
@@ -78,7 +80,7 @@ export function buildWmsTileUrl(baseUrl: string, layer: WmsLayerKey, x: number, 
     throw new Error('Parameter layer atau koordinat tile WMS di luar batas Merapi yang diizinkan.')
   }
 
-  const cleanedBase = baseUrl.trim().replace(/\/+$/, '')
+  const cleanedBase = validateMagmaBaseUrl(baseUrl)
   const url = new URL(`${cleanedBase}/public/geohazard/map-layer/wms`)
   url.searchParams.set('service', 'WMS')
   url.searchParams.set('request', 'GetMap')
@@ -93,6 +95,13 @@ export function buildWmsTileUrl(baseUrl: string, layer: WmsLayerKey, x: number, 
   url.searchParams.set('srs', 'EPSG:3857')
   url.searchParams.set('bbox', tileToWebMercatorBbox(WMS_ZOOM, x, y))
   return url.toString()
+}
+
+function hasPngSignature(bytes: Uint8Array): boolean {
+  if (bytes.length < PNG_SIGNATURE.length) {
+    return false
+  }
+  return PNG_SIGNATURE.every((expected, idx) => bytes[idx] === expected)
 }
 
 export interface WmsTileResult {
@@ -141,32 +150,50 @@ export async function getWmsTile(options: {
   const tileUrl = buildWmsTileUrl(options.baseUrl, options.layer, options.x, options.y)
   const response = await fetchImpl(tileUrl, {
     headers: { Accept: 'image/png' },
+    redirect: 'manual',
     signal: AbortSignal.timeout(WMS_TIMEOUT_MS)
   })
+
+  if (response.status >= 300 && response.status < 400) {
+    throw new Error('Layanan WMS mengembalikan redirect yang tidak diizinkan.')
+  }
 
   if (!response.ok) {
     throw new Error(`Layanan WMS mengembalikan HTTP ${response.status}.`)
   }
 
-  const contentType = response.headers.get('content-type') || 'image/png'
-  if (!contentType.toLowerCase().startsWith('image/')) {
+  const contentType = (response.headers.get('content-type') || '').toLowerCase()
+  if (!contentType.startsWith('image/png')) {
     throw new Error('Respons WMS bukan berkas gambar PNG yang valid.')
+  }
+
+  const contentLengthRaw = response.headers.get('content-length')
+  if (contentLengthRaw !== null) {
+    const contentLength = Number(contentLengthRaw)
+    if (Number.isFinite(contentLength) && contentLength > MAX_WMS_TILE_BYTES) {
+      throw new Error('Ukuran berkas tile WMS melebihi batas aman.')
+    }
   }
 
   const arrayBuffer = await response.arrayBuffer()
   const buffer = new Uint8Array(arrayBuffer)
+
+  if (buffer.byteLength > MAX_WMS_TILE_BYTES || !hasPngSignature(buffer)) {
+    throw new Error('Isi berkas tile WMS bukan gambar PNG yang valid.')
+  }
+
   const expiresAtMs = nowMs + WMS_CACHE_TTL_MS
 
   tileCache.set(cacheKey, {
     buffer,
-    contentType,
+    contentType: 'image/png',
     fetchedAtMs: nowMs,
     expiresAtMs
   })
 
   return {
     buffer,
-    contentType,
+    contentType: 'image/png',
     fetchedAtIso: new Date(nowMs).toISOString(),
     expiresAtIso: new Date(expiresAtMs).toISOString(),
     fromCache: false
@@ -198,9 +225,11 @@ export function getWmsMeta(nowMs = Date.now()): WmsMetaResponse {
   let latestFetchedMs: number | null = null
   let earliestExpiresMs: number | null = null
   let hasActiveEntry = false
+  let hadExpiredEntry = false
 
   for (const [key, entry] of tileCache.entries()) {
     if (nowMs >= entry.expiresAtMs) {
+      hadExpiredEntry = true
       tileCache.delete(key)
       continue
     }
@@ -226,6 +255,6 @@ export function getWmsMeta(nowMs = Date.now()): WmsMetaResponse {
     lastUpdatedIso,
     lastUpdatedWib: formatIsoToWib(lastUpdatedIso),
     expiresAtIso,
-    isExpired: !hasActiveEntry && tileCache.size > 0
+    isExpired: !hasActiveEntry && hadExpiredEntry
   }
 }

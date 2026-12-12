@@ -83,6 +83,16 @@ test('normalizeMagmaVarItem rejects incomplete reports missing required official
     gunung_api: { status: 9 }
   })
   assert.throws(() => normalizeMagmaVarItem(invalidStatus), MagmaUpstreamError)
+
+  const boolStatus = createSampleVarItem({
+    gunung_api: { status: true }
+  })
+  assert.throws(() => normalizeMagmaVarItem(boolStatus), MagmaUpstreamError)
+
+  const invalidDate = createSampleVarItem({
+    laporan_terakhir: { tanggal: '2026-02-31' }
+  })
+  assert.throws(() => normalizeMagmaVarItem(invalidDate), MagmaUpstreamError)
 })
 
 test('decodeSafeHtmlEntities decodes safe text entities without HTML parsing', () => {
@@ -147,6 +157,24 @@ test('fetchLatestMerapiFromMagma validates token, parses response, and honors 42
     now: () => Date.UTC(2026, 11, 12) + 5000
   })
   assert.equal(cachedReport.reportId, report.reportId)
+
+  resetMagmaCacheForTesting()
+  const nowMs = Date.UTC(2026, 11, 12, 0, 0, 0)
+  const retryDate = new Date(nowMs + 120_000).toUTCString()
+  await assert.rejects(
+    () =>
+      fetchLatestMerapiFromMagma({
+        baseUrl: 'https://vsi.esdm.go.id/data/api',
+        token: 'tok-valid',
+        fetchImpl: async () =>
+          new Response(JSON.stringify({ message: 'Rate limit exceeded' }), {
+            status: 429,
+            headers: { 'Retry-After': retryDate }
+          }),
+        now: () => nowMs
+      }),
+    (err) => err instanceof MagmaUpstreamError && err.statusCode === 429 && err.retryAfterSeconds === 120
+  )
 
   resetMagmaCacheForTesting()
   await assert.rejects(

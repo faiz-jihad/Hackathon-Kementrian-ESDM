@@ -11,7 +11,7 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const updated = recordTelemetryEvent(body)
+  const updated = recordTelemetryEvent(body, { allowServerEvents: false })
   if (!updated) {
     throw createError({
       statusCode: 400,

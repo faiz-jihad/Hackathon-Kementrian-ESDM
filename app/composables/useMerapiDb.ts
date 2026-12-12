@@ -44,8 +44,12 @@ export function isValidCachedRecord(record: unknown): record is CachedReportReco
     !official.reportId ||
     !official.volcanoName ||
     !official.activityStatusLabel ||
+    !official.hazardPotential ||
     !official.recommendations ||
-    !official.reportTimeWib
+    !official.sourceLabel ||
+    !official.reportTimeWib ||
+    !official.reportPublishedAtIso ||
+    typeof official.technicalNarration?.fullOfficialText !== 'string'
   ) {
     return false
   }
@@ -61,7 +65,7 @@ export function isValidCachedRecord(record: unknown): record is CachedReportReco
 export function isRecordStale(official: OfficialMerapiReport, nowMs = Date.now()): boolean {
   const parsed = Date.parse(official.reportPublishedAtIso)
   if (Number.isNaN(parsed)) {
-    return false
+    return true
   }
   return nowMs - parsed > STALE_THRESHOLD_MS
 }
@@ -82,18 +86,21 @@ export async function saveReportPair(
     return false
   }
 
+  let db: IDBDatabase | null = null
   try {
-    const db = await openDatabase()
+    db = await openDatabase()
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite')
+      const tx = db!.transaction(STORE_NAME, 'readwrite')
       tx.oncomplete = () => resolve()
       tx.onerror = () => reject(tx.error ?? new Error('Gagal menyimpan cache IndexedDB.'))
+      tx.onabort = () => reject(tx.error ?? new Error('Transaksi IndexedDB dibatalkan.'))
       tx.objectStore(STORE_NAME).put(record)
     })
-    db.close()
     return true
   } catch {
     return false
+  } finally {
+    db?.close()
   }
 }
 
@@ -101,15 +108,17 @@ export async function loadLatestReportPair(): Promise<{
   record: CachedReportRecord
   isStale: boolean
 } | null> {
+  let db: IDBDatabase | null = null
   try {
-    const db = await openDatabase()
+    db = await openDatabase()
     const raw = await new Promise<unknown>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly')
+      const tx = db!.transaction(STORE_NAME, 'readonly')
       const req = tx.objectStore(STORE_NAME).get(LATEST_KEY)
       req.onsuccess = () => resolve(req.result ?? null)
       req.onerror = () => reject(req.error ?? new Error('Gagal membaca cache IndexedDB.'))
+      tx.onerror = () => reject(tx.error ?? new Error('Gagal membaca transaksi IndexedDB.'))
+      tx.onabort = () => reject(tx.error ?? new Error('Transaksi baca IndexedDB dibatalkan.'))
     })
-    db.close()
 
     if (!isValidCachedRecord(raw)) {
       return null
@@ -121,5 +130,7 @@ export async function loadLatestReportPair(): Promise<{
     }
   } catch {
     return null
+  } finally {
+    db?.close()
   }
 }

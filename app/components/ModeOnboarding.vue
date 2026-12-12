@@ -12,6 +12,10 @@ const emit = defineEmits<{
 
 <template>
   <div class="container app-shell py-4 py-md-5">
+    <a class="visually-hidden-focusable skip-link touch-target" href="#main-content">
+      Lewati ke konten utama
+    </a>
+
     <header class="mb-4 text-center">
       <span class="badge text-bg-dark fs-6 px-3 py-2 mb-3">
         <i class="bi bi-universal-access me-2" aria-hidden="true" />
@@ -29,7 +33,7 @@ const emit = defineEmits<{
     <main id="main-content" tabindex="-1">
       <div
         v-if="storageBlocked"
-        class="alert alert-warning border border-warning-subtle mb-4"
+        class="alert alert-warning border border-warning-subtle mb-4 text-dark"
         role="status"
       >
         <i class="bi bi-info-circle-fill me-2" aria-hidden="true" />
@@ -38,13 +42,8 @@ const emit = defineEmits<{
 
       <section aria-label="Pilihan mode aksesibilitas">
         <div class="d-grid gap-3">
-          <button
-            type="button"
-            class="btn mode-choice-card touch-target text-start p-4 rounded-3 shadow-sm"
-            aria-label="Pilih Mode Tuli, teks ringkas dan ikon"
-            @click="emit('select', 'tuli')"
-          >
-            <div class="d-flex align-items-start gap-3">
+          <article class="card mode-choice-card p-4 rounded-3 shadow-sm">
+            <div class="d-flex align-items-start gap-3 mb-3">
               <span
                 class="d-inline-flex align-items-center justify-content-center rounded-3 bg-primary text-white flex-shrink-0"
                 style="width: 52px; height: 52px"
@@ -56,21 +55,25 @@ const emit = defineEmits<{
                 <h2 class="h4 fw-bold mb-1">
                   Mode Tuli (Teks Ringkas dan Ikon)
                 </h2>
-                <p class="mb-0 text-secondary">
+                <p id="desc-mode-tuli" class="mb-0 text-secondary">
                   Informasi disajikan dalam poin bahasa Indonesia sederhana dengan ikon pendukung,
                   badge status berkontras tinggi, serta teks resmi PVMBG yang dapat dibuka penuh.
                 </p>
               </div>
             </div>
-          </button>
+            <button
+              type="button"
+              class="btn btn-primary touch-target fw-semibold w-100"
+              aria-describedby="desc-mode-tuli"
+              @click="emit('select', 'tuli')"
+            >
+              <i class="bi bi-check2-circle me-2" aria-hidden="true" />
+              <span>Pilih Mode Tuli (Teks Ringkas dan Ikon)</span>
+            </button>
+          </article>
 
-          <button
-            type="button"
-            class="btn mode-choice-card touch-target text-start p-4 rounded-3 shadow-sm"
-            aria-label="Pilih Mode Netra, screen reader dan suara TTS"
-            @click="emit('select', 'netra')"
-          >
-            <div class="d-flex align-items-start gap-3">
+          <article class="card mode-choice-card p-4 rounded-3 shadow-sm">
+            <div class="d-flex align-items-start gap-3 mb-3">
               <span
                 class="d-inline-flex align-items-center justify-content-center rounded-3 bg-primary text-white flex-shrink-0"
                 style="width: 52px; height: 52px"
@@ -82,13 +85,22 @@ const emit = defineEmits<{
                 <h2 class="h4 fw-bold mb-1">
                   Mode Netra (Screen Reader dan Suara TTS)
                 </h2>
-                <p class="mb-0 text-secondary">
+                <p id="desc-mode-netra" class="mb-0 text-secondary">
                   Informasi disusun dengan struktur heading berurutan untuk TalkBack atau VoiceOver
                   serta kontrol audio manual Putar, Jeda, dan Ulangi tanpa bunyi otomatis.
                 </p>
               </div>
             </div>
-          </button>
+            <button
+              type="button"
+              class="btn btn-primary touch-target fw-semibold w-100"
+              aria-describedby="desc-mode-netra"
+              @click="emit('select', 'netra')"
+            >
+              <i class="bi bi-check2-circle me-2" aria-hidden="true" />
+              <span>Pilih Mode Netra (Screen Reader dan Suara TTS)</span>
+            </button>
+          </article>
         </div>
       </section>
     </main>

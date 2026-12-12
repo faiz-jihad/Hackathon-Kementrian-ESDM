@@ -78,7 +78,19 @@ test('getWmsTile caches valid tiles for 24 hours and expires them cleanly', asyn
   assert.equal(meta.isExpired, false)
   assert.ok(meta.lastUpdatedWib?.endsWith('WIB'))
 
-  // After 24h TTL, expired entry must trigger a fresh upstream fetch
+  const expiredMeta = getWmsMeta(t0 + WMS_CACHE_TTL_MS + 500)
+  assert.equal(expiredMeta.isExpired, true)
+
+  // Re-populate and verify expired entry triggers fresh upstream fetch after 24h TTL
+  await getWmsTile({
+    baseUrl: 'https://vsi.esdm.go.id/data/api',
+    layer: 'pmbgi:ga_rek',
+    x: 3304,
+    y: 2133,
+    fetchImpl: mockFetch,
+    now: () => t0
+  })
+
   const third = await getWmsTile({
     baseUrl: 'https://vsi.esdm.go.id/data/api',
     layer: 'pmbgi:ga_rek',
@@ -88,5 +100,21 @@ test('getWmsTile caches valid tiles for 24 hours and expires them cleanly', asyn
     now: () => t0 + WMS_CACHE_TTL_MS + 1000
   })
   assert.equal(third.fromCache, false)
-  assert.equal(fetchCount, 2)
+  assert.equal(fetchCount, 3)
+
+  // Reject non-PNG MIME or invalid PNG magic bytes
+  await assert.rejects(() =>
+    getWmsTile({
+      baseUrl: 'https://vsi.esdm.go.id/data/api',
+      layer: 'pmbgi:ga_rek',
+      x: 3302,
+      y: 2131,
+      fetchImpl: async () =>
+        new Response('<svg onload="alert(1)"/>', {
+          status: 200,
+          headers: { 'Content-Type': 'image/svg+xml' }
+        }),
+      now: () => t0
+    })
+  )
 })

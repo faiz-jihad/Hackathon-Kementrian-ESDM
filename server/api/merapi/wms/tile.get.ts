@@ -29,16 +29,26 @@ export default defineEventHandler(async (event) => {
 
   try {
     const tile = await getWmsTile({ baseUrl, layer, x, y })
+    const expiresMs = Date.parse(tile.expiresAtIso)
+    const remainingSec = Number.isNaN(expiresMs)
+      ? 0
+      : Math.max(0, Math.floor((expiresMs - Date.now()) / 1000))
+
     setResponseHeader(event, 'Content-Type', tile.contentType)
-    setResponseHeader(event, 'Cache-Control', 'public, max-age=86400')
+    setResponseHeader(event, 'X-Content-Type-Options', 'nosniff')
+    setResponseHeader(
+      event,
+      'Cache-Control',
+      remainingSec > 0 ? `public, max-age=${remainingSec}, must-revalidate` : 'no-store'
+    )
     setResponseHeader(event, 'X-Merapi-Source', SOURCE_LABEL)
     setResponseHeader(event, 'X-Merapi-Updated-At', tile.fetchedAtIso)
     setResponseHeader(event, 'X-Merapi-Expires-At', tile.expiresAtIso)
     return Buffer.from(tile.buffer)
-  } catch (err) {
+  } catch {
     throw createError({
       statusCode: 502,
-      statusMessage: err instanceof Error ? err.message : 'Gagal memuat tile peta WMS MAGMA.'
+      statusMessage: 'Gagal memuat tile peta WMS MAGMA.'
     })
   }
 })
