@@ -1,4 +1,9 @@
 import type { ActivityLevel, OfficialMerapiReport } from '../../shared/types/merapi'
+import {
+  createExternalTimer,
+  logExternalEvent,
+  sanitizeUrlForLog
+} from './externalLogger.ts'
 
 export const MERAPI_CODE = 'MER'
 export const MAGMA_TIMEOUT_MS = 8000
@@ -416,20 +421,42 @@ async function fetchLocationHazardRemark(
   timeoutMs: number
 ): Promise<string | null> {
   if (cachedLocation && nowMs - cachedLocation.fetchedAtMs < LOCATION_CACHE_TTL_MS) {
+    logExternalEvent({
+      level: 'debug',
+      service: 'magma-location',
+      event: 'cache_hit',
+      meta: { hasRemark: Boolean(cachedLocation.remark) }
+    })
     return cachedLocation.remark
   }
   if (timeoutMs <= 250) {
+    logExternalEvent({
+      level: 'warn',
+      service: 'magma-location',
+      event: 'skipped_low_budget',
+      meta: { remainingBudgetMs: timeoutMs }
+    })
     return cachedLocation?.remark ?? null
   }
 
+  const url = `${baseUrl}/public/geohazard/my-location?lat=${MERAPI_LAT}&lng=${MERAPI_LNG}`
+  const target = sanitizeUrlForLog(url)
+  const timer = createExternalTimer()
   try {
-    const url = `${baseUrl}/public/geohazard/my-location?lat=${MERAPI_LAT}&lng=${MERAPI_LNG}`
     const response = await fetchImpl(url, {
       headers: { Accept: 'application/json' },
       redirect: 'manual',
       signal: AbortSignal.timeout(Math.min(4000, timeoutMs))
     })
     if (!response.ok) {
+      logExternalEvent({
+        level: 'warn',
+        service: 'magma-location',
+        event: 'fetch_http_error',
+        status: response.status,
+        durationMs: timer.elapsedMs(),
+        meta: { target }
+      })
       return cachedLocation?.remark ?? null
     }
     const json = (await response.json()) as {
@@ -439,8 +466,28 @@ async function fetchLocationHazardRemark(
       ? `Area rawan Merapi: ${decodeSafeHtmlEntities(json.data.volcano.remark)}.`
       : null
     cachedLocation = { remark, fetchedAtMs: nowMs }
+    logExternalEvent({
+      level: 'info',
+      service: 'magma-location',
+      event: 'fetch_success',
+      status: response.status,
+      durationMs: timer.elapsedMs(),
+      meta: { target, hasRemark: Boolean(remark) }
+    })
     return remark
-  } catch {
+  } catch (err) {
+    const isTimeout =
+      err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+    logExternalEvent({
+      level: 'warn',
+      service: 'magma-location',
+      event: isTimeout ? 'timeout' : 'request_failed',
+      durationMs: timer.elapsedMs(),
+      meta: {
+        target,
+        errorName: err instanceof Error ? err.name : 'UnknownError'
+      }
+    })
     return cachedLocation?.remark ?? null
   }
 }
@@ -460,10 +507,24 @@ export async function fetchLatestMerapiFromMagma(options: FetchMagmaOptions): Pr
   const nowMs = now()
 
   if (!options.token || !options.token.trim()) {
+    logExternalEvent({
+      level: 'warn',
+      service: 'magma-var',
+      event: 'auth_invalid',
+      status: 503,
+      meta: { reason: 'missing_token' }
+    })
     throw new MagmaUpstreamError('Token akses MAGMA API belum dikonfigurasi di server.', 503)
   }
 
   if (options.tokenExpiresAt && isTokenExpired(options.tokenExpiresAt, nowMs)) {
+    logExternalEvent({
+      level: 'warn',
+      service: 'magma-var',
+      event: 'auth_invalid',
+      status: 503,
+      meta: { reason: 'expired_token' }
+    })
     throw new MagmaUpstreamError('Token akses MAGMA API di server sudah kedaluwarsa.', 503)
   }
 
@@ -474,14 +535,33 @@ export async function fetchLatestMerapiFromMagma(options: FetchMagmaOptions): Pr
     !options.forceRefresh &&
     nowMs - cachedReport.fetchedAtMs < SERVER_REPORT_CACHE_TTL_MS
   ) {
+    logExternalEvent({
+      level: 'debug',
+      service: 'magma-var',
+      event: 'cache_hit',
+      meta: { reportId: cachedReport.report.reportId }
+    })
     return cachedReport.report
   }
 
   if (nowMs < rateLimitUntilMs) {
     if (cachedReport && nowMs - cachedReport.fetchedAtMs < STALE_REPORT_MS) {
+      logExternalEvent({
+        level: 'warn',
+        service: 'magma-var',
+        event: 'rate_limit_served_cache',
+        meta: { reportId: cachedReport.report.reportId }
+      })
       return cachedReport.report
     }
     const remainingSec = Math.max(1, Math.ceil((rateLimitUntilMs - nowMs) / 1000))
+    logExternalEvent({
+      level: 'warn',
+      service: 'magma-var',
+      event: 'rate_limit_blocked',
+      status: 429,
+      meta: { retryAfterSeconds: remainingSec }
+    })
     throw new MagmaUpstreamError(
       'Batas permintaan MAGMA API tercapai. Silakan coba lagi beberapa saat lagi.',
       429,
@@ -490,14 +570,32 @@ export async function fetchLatestMerapiFromMagma(options: FetchMagmaOptions): Pr
   }
 
   if (inFlightReportPromise) {
+    logExternalEvent({
+      level: 'debug',
+      service: 'magma-var',
+      event: 'inflight_dedup'
+    })
     return inFlightReportPromise
   }
 
   if (lastUpstreamCallMs > 0 && nowMs - lastUpstreamCallMs < MIN_POLL_COOLDOWN_MS) {
     if (cachedReport) {
+      logExternalEvent({
+        level: 'debug',
+        service: 'magma-var',
+        event: 'cooldown_served_cache',
+        meta: { reportId: cachedReport.report.reportId }
+      })
       return cachedReport.report
     }
     const waitSec = Math.max(1, Math.ceil((MIN_POLL_COOLDOWN_MS - (nowMs - lastUpstreamCallMs)) / 1000))
+    logExternalEvent({
+      level: 'warn',
+      service: 'magma-var',
+      event: 'cooldown_blocked',
+      status: 429,
+      meta: { retryAfterSeconds: waitSec }
+    })
     throw new MagmaUpstreamError(
       'Permintaan ke MAGMA API terlalu cepat. Harap tunggu minimal 3 detik.',
       429,
@@ -507,11 +605,14 @@ export async function fetchLatestMerapiFromMagma(options: FetchMagmaOptions): Pr
 
   lastUpstreamCallMs = nowMs
   const startedWallMs = Date.now()
+  const varUrl = `${baseUrl}/v2/volcano/var/${MERAPI_CODE}`
+  const target = sanitizeUrlForLog(varUrl)
 
   const runFetch = async (): Promise<OfficialMerapiReport> => {
+    const timer = createExternalTimer()
     let response: Response
     try {
-      response = await fetchImpl(`${baseUrl}/v2/volcano/var/${MERAPI_CODE}`, {
+      response = await fetchImpl(varUrl, {
         method: 'GET',
         headers: {
           Accept: 'application/json',
@@ -523,6 +624,17 @@ export async function fetchLatestMerapiFromMagma(options: FetchMagmaOptions): Pr
     } catch (err) {
       const isTimeout =
         err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+      logExternalEvent({
+        level: isTimeout ? 'warn' : 'error',
+        service: 'magma-var',
+        event: isTimeout ? 'timeout' : 'network_error',
+        status: isTimeout ? 504 : 502,
+        durationMs: timer.elapsedMs(),
+        meta: {
+          target,
+          errorName: err instanceof Error ? err.name : 'UnknownError'
+        }
+      })
       throw new MagmaUpstreamError(
         isTimeout
           ? 'Permintaan ke MAGMA API melebihi batas waktu 8 detik.'
@@ -532,12 +644,28 @@ export async function fetchLatestMerapiFromMagma(options: FetchMagmaOptions): Pr
     }
 
     if (response.status >= 300 && response.status < 400) {
+      logExternalEvent({
+        level: 'warn',
+        service: 'magma-var',
+        event: 'redirect_rejected',
+        status: response.status,
+        durationMs: timer.elapsedMs(),
+        meta: { target }
+      })
       throw new MagmaUpstreamError('Server MAGMA mengembalikan redirect yang tidak diizinkan.', 502)
     }
 
     if (response.status === 429) {
       const retryAfter = parseRetryAfterSeconds(response.headers.get('retry-after'), nowMs)
       rateLimitUntilMs = nowMs + retryAfter * 1000
+      logExternalEvent({
+        level: 'warn',
+        service: 'magma-var',
+        event: 'rate_limited',
+        status: 429,
+        durationMs: timer.elapsedMs(),
+        meta: { target, retryAfterSeconds: retryAfter }
+      })
       throw new MagmaUpstreamError(
         'MAGMA API membatasi laju permintaan sementara.',
         429,
@@ -546,6 +674,14 @@ export async function fetchLatestMerapiFromMagma(options: FetchMagmaOptions): Pr
     }
 
     if (!response.ok) {
+      logExternalEvent({
+        level: response.status >= 500 ? 'error' : 'warn',
+        service: 'magma-var',
+        event: 'http_error',
+        status: response.status,
+        durationMs: timer.elapsedMs(),
+        meta: { target }
+      })
       throw new MagmaUpstreamError(
         `MAGMA API mengembalikan status HTTP ${response.status}.`,
         response.status >= 500 ? 502 : 503
@@ -556,23 +692,69 @@ export async function fetchLatestMerapiFromMagma(options: FetchMagmaOptions): Pr
     try {
       payload = await response.json()
     } catch {
+      logExternalEvent({
+        level: 'error',
+        service: 'magma-var',
+        event: 'invalid_json',
+        status: response.status,
+        durationMs: timer.elapsedMs(),
+        meta: { target }
+      })
       throw new MagmaUpstreamError('Respons JSON dari MAGMA API tidak dapat dibaca.', 502)
     }
 
     const firstItem = extractFirstVarItem(payload)
     if (!firstItem) {
+      logExternalEvent({
+        level: 'warn',
+        service: 'magma-var',
+        event: 'empty_payload',
+        status: response.status,
+        durationMs: timer.elapsedMs(),
+        meta: { target }
+      })
       throw new MagmaUpstreamError('Belum ada laporan aktivitas Gunung Merapi dari MAGMA API.', 502)
     }
 
+    const varDurationMs = timer.elapsedMs()
     const elapsedMs = Math.max(0, Date.now() - startedWallMs)
     const remainingBudgetMs = Math.max(0, MAGMA_TIMEOUT_MS - elapsedMs)
     const locationRemark = await fetchLocationHazardRemark(baseUrl, fetchImpl, nowMs, remainingBudgetMs)
-    const normalized = normalizeMagmaVarItem(firstItem, locationRemark)
+    let normalized: OfficialMerapiReport
+    try {
+      normalized = normalizeMagmaVarItem(firstItem, locationRemark)
+    } catch (err) {
+      logExternalEvent({
+        level: 'warn',
+        service: 'magma-var',
+        event: 'schema_invalid',
+        status: 502,
+        durationMs: varDurationMs,
+        meta: {
+          target,
+          reason: err instanceof Error ? err.message : 'Schema tidak valid'
+        }
+      })
+      throw err
+    }
 
     cachedReport = {
       report: normalized,
       fetchedAtMs: nowMs
     }
+
+    logExternalEvent({
+      level: 'info',
+      service: 'magma-var',
+      event: 'fetch_success',
+      status: response.status,
+      durationMs: varDurationMs,
+      meta: {
+        target,
+        reportId: normalized.reportId,
+        activityLevel: normalized.activityLevel
+      }
+    })
 
     return normalized
   }

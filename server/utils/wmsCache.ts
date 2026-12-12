@@ -1,4 +1,9 @@
 import type { WmsLayerKey, WmsLayerOption, WmsMetaResponse } from '../../shared/types/merapi'
+import {
+  createExternalTimer,
+  logExternalEvent,
+  sanitizeUrlForLog
+} from './externalLogger.ts'
 import { DISCLAIMER_TEXT, SOURCE_LABEL, validateMagmaBaseUrl } from './magma.ts'
 
 export const WMS_ZOOM = 12
@@ -133,6 +138,12 @@ export async function getWmsTile(options: {
   const existing = tileCache.get(cacheKey)
 
   if (existing && nowMs < existing.expiresAtMs) {
+    logExternalEvent({
+      level: 'debug',
+      service: 'magma-wms',
+      event: 'cache_hit',
+      meta: { layer: options.layer, x: options.x, y: options.y }
+    })
     return {
       buffer: existing.buffer,
       contentType: existing.contentType,
@@ -148,22 +159,69 @@ export async function getWmsTile(options: {
 
   const fetchImpl = options.fetchImpl ?? fetch
   const tileUrl = buildWmsTileUrl(options.baseUrl, options.layer, options.x, options.y)
-  const response = await fetchImpl(tileUrl, {
-    headers: { Accept: 'image/png' },
-    redirect: 'manual',
-    signal: AbortSignal.timeout(WMS_TIMEOUT_MS)
-  })
+  const target = sanitizeUrlForLog(tileUrl)
+  const timer = createExternalTimer()
+
+  let response: Response
+  try {
+    response = await fetchImpl(tileUrl, {
+      headers: { Accept: 'image/png' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(WMS_TIMEOUT_MS)
+    })
+  } catch (err) {
+    const isTimeout =
+      err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+    logExternalEvent({
+      level: isTimeout ? 'warn' : 'error',
+      service: 'magma-wms',
+      event: isTimeout ? 'timeout' : 'network_error',
+      durationMs: timer.elapsedMs(),
+      meta: {
+        target,
+        layer: options.layer,
+        x: options.x,
+        y: options.y,
+        errorName: err instanceof Error ? err.name : 'UnknownError'
+      }
+    })
+    throw err
+  }
 
   if (response.status >= 300 && response.status < 400) {
+    logExternalEvent({
+      level: 'warn',
+      service: 'magma-wms',
+      event: 'redirect_rejected',
+      status: response.status,
+      durationMs: timer.elapsedMs(),
+      meta: { target, layer: options.layer, x: options.x, y: options.y }
+    })
     throw new Error('Layanan WMS mengembalikan redirect yang tidak diizinkan.')
   }
 
   if (!response.ok) {
+    logExternalEvent({
+      level: response.status >= 500 ? 'error' : 'warn',
+      service: 'magma-wms',
+      event: 'http_error',
+      status: response.status,
+      durationMs: timer.elapsedMs(),
+      meta: { target, layer: options.layer, x: options.x, y: options.y }
+    })
     throw new Error(`Layanan WMS mengembalikan HTTP ${response.status}.`)
   }
 
   const contentType = (response.headers.get('content-type') || '').toLowerCase()
   if (!contentType.startsWith('image/png')) {
+    logExternalEvent({
+      level: 'warn',
+      service: 'magma-wms',
+      event: 'invalid_content_type',
+      status: response.status,
+      durationMs: timer.elapsedMs(),
+      meta: { target, layer: options.layer, x: options.x, y: options.y, contentType }
+    })
     throw new Error('Respons WMS bukan berkas gambar PNG yang valid.')
   }
 
@@ -171,6 +229,14 @@ export async function getWmsTile(options: {
   if (contentLengthRaw !== null) {
     const contentLength = Number(contentLengthRaw)
     if (Number.isFinite(contentLength) && contentLength > MAX_WMS_TILE_BYTES) {
+      logExternalEvent({
+        level: 'warn',
+        service: 'magma-wms',
+        event: 'size_limit_exceeded',
+        status: response.status,
+        durationMs: timer.elapsedMs(),
+        meta: { target, layer: options.layer, x: options.x, y: options.y, contentLength }
+      })
       throw new Error('Ukuran berkas tile WMS melebihi batas aman.')
     }
   }
@@ -179,6 +245,20 @@ export async function getWmsTile(options: {
   const buffer = new Uint8Array(arrayBuffer)
 
   if (buffer.byteLength > MAX_WMS_TILE_BYTES || !hasPngSignature(buffer)) {
+    logExternalEvent({
+      level: 'warn',
+      service: 'magma-wms',
+      event: 'invalid_png_payload',
+      status: response.status,
+      durationMs: timer.elapsedMs(),
+      meta: {
+        target,
+        layer: options.layer,
+        x: options.x,
+        y: options.y,
+        bytes: buffer.byteLength
+      }
+    })
     throw new Error('Isi berkas tile WMS bukan gambar PNG yang valid.')
   }
 
@@ -189,6 +269,21 @@ export async function getWmsTile(options: {
     contentType: 'image/png',
     fetchedAtMs: nowMs,
     expiresAtMs
+  })
+
+  logExternalEvent({
+    level: 'info',
+    service: 'magma-wms',
+    event: 'tile_fetched',
+    status: response.status,
+    durationMs: timer.elapsedMs(),
+    meta: {
+      target,
+      layer: options.layer,
+      x: options.x,
+      y: options.y,
+      bytes: buffer.byteLength
+    }
   })
 
   return {

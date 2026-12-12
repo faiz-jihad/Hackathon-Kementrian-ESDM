@@ -2,6 +2,11 @@ import OpenAI from 'openai'
 import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions'
 import type { OfficialMerapiReport, SimplifiedExplanation } from '../../shared/types/merapi'
 import { validateAiExplanation } from './aiGuardrail.ts'
+import {
+  createExternalTimer,
+  logExternalEvent,
+  sanitizeUrlForLog
+} from './externalLogger.ts'
 import { buildStaticFallbackExplanation } from './fallbackTemplates.ts'
 
 export const AI_TIMEOUT_MS = 10_000
@@ -108,6 +113,12 @@ export async function simplifyMerapiReport(
 ): Promise<SimplifiedExplanation> {
   const cached = validatedExplanationCache.get(official.reportId)
   if (cached) {
+    logExternalEvent({
+      level: 'debug',
+      service: 'ai',
+      event: 'cache_hit',
+      meta: { reportId: official.reportId }
+    })
     return cached
   }
 
@@ -116,10 +127,34 @@ export async function simplifyMerapiReport(
   const model = config.model?.trim() ?? ''
 
   if (!baseUrl || !apiKey || !model) {
+    logExternalEvent({
+      level: 'warn',
+      service: 'ai',
+      event: 'config_invalid',
+      meta: {
+        reportId: official.reportId,
+        reason: 'missing_config',
+        missingFields: [
+          !baseUrl ? 'AI_BASE_URL' : null,
+          !apiKey ? 'AI_API_KEY' : null,
+          !model ? 'AI_MODEL' : null
+        ].filter(Boolean)
+      }
+    })
     return buildStaticFallbackExplanation(official, 'Konfigurasi endpoint AI server belum lengkap.')
   }
 
   if (!isValidAiBaseUrl(baseUrl)) {
+    logExternalEvent({
+      level: 'warn',
+      service: 'ai',
+      event: 'config_invalid',
+      meta: {
+        reportId: official.reportId,
+        reason: 'unsafe_base_url',
+        target: sanitizeUrlForLog(baseUrl)
+      }
+    })
     return buildStaticFallbackExplanation(official, 'AI_BASE_URL tidak valid atau tidak aman.')
   }
 
@@ -158,6 +193,9 @@ export async function simplifyMerapiReport(
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {})
   }
 
+  const target = sanitizeUrlForLog(baseUrl)
+  const timer = createExternalTimer()
+
   try {
     const completion = await client.chat.completions.create(requestBody, {
       signal: AbortSignal.timeout(AI_TIMEOUT_MS)
@@ -167,6 +205,19 @@ export async function simplifyMerapiReport(
     const check = validateAiExplanation(rawContent, official)
 
     if (!check.ok) {
+      logExternalEvent({
+        level: 'warn',
+        service: 'ai',
+        event: 'guardrail_rejected',
+        durationMs: timer.elapsedMs(),
+        meta: {
+          target,
+          model,
+          ...(reasoningEffort ? { reasoningEffort } : {}),
+          reportId: official.reportId,
+          reason: check.reason
+        }
+      })
       return buildStaticFallbackExplanation(official, check.reason)
     }
 
@@ -186,11 +237,43 @@ export async function simplifyMerapiReport(
       }
     }
     validatedExplanationCache.set(official.reportId, validExplanation)
+
+    logExternalEvent({
+      level: 'info',
+      service: 'ai',
+      event: 'simplify_success',
+      durationMs: timer.elapsedMs(),
+      meta: {
+        target,
+        model,
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        reportId: official.reportId,
+        pointsCount: check.points.length
+      }
+    })
     return validExplanation
   } catch (err) {
+    const timedOut = isAiTimeoutError(err)
+    const errObj = err as { status?: unknown; name?: unknown; code?: unknown } | null
+    const errStatus = typeof errObj?.status === 'number' ? errObj.status : undefined
+    logExternalEvent({
+      level: timedOut ? 'warn' : 'error',
+      service: 'ai',
+      event: timedOut ? 'timeout' : 'request_failed',
+      durationMs: timer.elapsedMs(),
+      ...(errStatus !== undefined ? { status: errStatus } : {}),
+      meta: {
+        target,
+        model,
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        reportId: official.reportId,
+        errorName: err instanceof Error ? err.name : 'UnknownError',
+        ...(typeof errObj?.code === 'string' ? { errorCode: errObj.code } : {})
+      }
+    })
     return buildStaticFallbackExplanation(
       official,
-      isAiTimeoutError(err)
+      timedOut
         ? 'Layanan AI melebihi batas waktu 10 detik.'
         : 'Layanan AI sementara tidak dapat dihubungi.'
     )
