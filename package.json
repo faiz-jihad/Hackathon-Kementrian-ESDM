@@ -19,5 +19,9 @@
     "openai": "^7.74.0",
     "vue": "^3.5.46",
     "vue-router": "^5.5.3"
+  },
+  "overrides": {
+    "tar": "^8.1.7",
+    "minimatch": "^11.0.12"
   }
 }
