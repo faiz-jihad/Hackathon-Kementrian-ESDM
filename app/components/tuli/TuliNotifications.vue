@@ -10,9 +10,9 @@ const props = defineProps<{
 const showHistory = ref(false)
 
 const severityLabel = computed(() => {
-  if (props.report.activityLevel >= 3) return 'PERINGATAN STATUS TINGGI'
-  if (props.report.activityLevel === 2) return 'PERHATIAN WASPADA'
-  return 'INFO STATUS NORMAL'
+  if (props.report.activityLevel >= 3) return 'Peringatan Status Tinggi'
+  if (props.report.activityLevel === 2) return 'Perhatian Waspada'
+  return 'Info Status Normal'
 })
 
 const historyItems = computed(() => {
@@ -23,7 +23,12 @@ const historyItems = computed(() => {
       message: `Status resmi ${props.report.volcanoName}: ${props.report.activityStatus}.`,
     },
     {
-      severity: props.dataMode === 'live' ? 'SINKRONISASI ONLINE' : props.dataMode === 'cache' ? 'CACHE OFFLINE' : 'DATA SIMULASI',
+      severity:
+        props.dataMode === 'live'
+          ? 'Sinkronisasi Daring'
+          : props.dataMode === 'cache'
+            ? 'Cache Offline'
+            : 'Data Simulasi',
       time: props.fetchedAt || props.report.publishedAtWib,
       message:
         props.dataMode === 'live'
@@ -37,63 +42,70 @@ const historyItems = computed(() => {
 </script>
 
 <template>
-  <section class="ma-section" aria-labelledby="tuli-notif-heading">
+  <section class="ios-group" aria-labelledby="tuli-notif-heading">
+    <div class="ios-card-head">
+      <h2 id="tuli-notif-heading" class="ios-headline mb-0">
+        Peringatan &amp; Notifikasi Visual
+      </h2>
+      <span class="ios-caption fw-semibold" :style="{ color: report.activityLevel >= 3 ? 'var(--ios-red)' : 'var(--ios-green)' }">
+        {{ severityLabel }}
+      </span>
+    </div>
+
     <div
-      class="ma-banner"
-      :class="report.activityLevel >= 3 ? 'ma-card-danger' : 'ma-card'"
+      class="ios-row"
       role="status"
+      style="align-items: flex-start; padding-top: 14px; padding-bottom: 14px;"
     >
-      <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
-        <div class="d-flex align-items-center gap-2">
-          <i
-            class="bi fs-4"
-            :class="report.activityLevel >= 3 ? 'bi-exclamation-octagon-fill' : 'bi-info-circle-fill'"
-            :style="{ color: report.activityLevel >= 3 ? 'var(--ma-danger)' : 'var(--ma-green-deep)' }"
-            aria-hidden="true"
-          />
-          <div>
-            <span class="ma-badge mb-1">{{ severityLabel }}</span>
-            <h2 id="tuli-notif-heading" class="ma-h3 mb-0">
-              {{ report.volcanoName }} — {{ report.activityStatus }}
-            </h2>
-          </div>
+      <div class="d-flex align-items-start gap-3">
+        <i
+          class="bi fs-4 mt-1 flex-shrink-0"
+          :class="report.activityLevel >= 3 ? 'bi-exclamation-octagon-fill' : 'bi-bell-fill'"
+          :style="{ color: report.activityLevel >= 3 ? 'var(--ios-red)' : 'var(--ios-green)' }"
+          aria-hidden="true"
+        />
+        <div>
+          <p class="ios-body fw-medium mb-1">
+            {{ report.officialRecommendations[0] || report.hazardPotential }}
+          </p>
+          <p class="ios-caption mb-0">
+            Terbit {{ report.publishedAtWib }}
+          </p>
         </div>
-
-        <button
-          type="button"
-          class="ma-btn ma-btn-outline"
-          :aria-expanded="showHistory"
-          @click="showHistory = !showHistory"
-        >
-          <i class="bi bi-clock-history" aria-hidden="true" />
-          <span>{{ showHistory ? 'Tutup Riwayat' : 'Riwayat Notifikasi' }}</span>
-        </button>
       </div>
+    </div>
 
-      <p class="small ma-muted mb-1">
-        <strong>Waktu Laporan:</strong> {{ report.publishedAtWib }}
-      </p>
-      <p class="mb-0 fw-semibold ma-measure">
-        {{ report.officialRecommendations[0] || report.hazardPotential }}
-      </p>
+    <button
+      type="button"
+      class="ios-row"
+      :aria-expanded="showHistory"
+      aria-controls="tuli-notif-history-list"
+      @click="showHistory = !showHistory"
+    >
+      <span class="ios-subhead fw-semibold" style="color: var(--ios-navy);">
+        Riwayat Notifikasi Visual
+      </span>
+      <i
+        class="bi"
+        :class="showHistory ? 'bi-chevron-up' : 'bi-chevron-down'"
+        style="color: var(--ios-label-secondary);"
+        aria-hidden="true"
+      />
+    </button>
 
-      <div v-if="showHistory" class="mt-3 pt-3 border-top">
-        <p class="small fw-bold mb-2">Riwayat Pemberitahuan Visual:</p>
-        <ul class="list-unstyled mb-0 d-grid gap-2">
-          <li
-            v-for="(item, idx) in historyItems"
-            :key="idx"
-            class="ma-card-cream"
-          >
-            <div class="d-flex flex-wrap justify-content-between gap-2 mb-1">
-              <span class="ma-badge">{{ item.severity }}</span>
-              <span class="small ma-muted">{{ item.time }}</span>
-            </div>
-            <p class="mb-0 small">{{ item.message }}</p>
-          </li>
-        </ul>
+    <div v-if="showHistory" id="tuli-notif-history-list">
+      <div
+        v-for="(item, idx) in historyItems"
+        :key="idx"
+        class="ios-row"
+        style="flex-direction: column; align-items: flex-start; gap: 2px;"
+      >
+        <div class="d-flex flex-wrap justify-content-between w-100 gap-2">
+          <span class="ios-caption fw-bold">{{ item.severity }}</span>
+          <span class="ios-caption">{{ item.time }}</span>
+        </div>
+        <p class="ios-subhead mb-0" style="color: var(--ios-label);">{{ item.message }}</p>
       </div>
     </div>
   </section>
 </template>
-

@@ -12,29 +12,33 @@ onMounted(() => {
 
 <template>
   <AppShell :show-bottom-nav="false">
-    <section class="ma-section ma-grid align-items-center" aria-labelledby="welcome-heading">
-      <div class="ma-col-full text-center py-2">
-        <p class="small fw-bold ma-muted mb-1">MAGMA Indonesia · Layanan Informasi Inklusif</p>
-        <h1 id="welcome-heading" class="ma-h1 mb-3">
+    <div class="ios-stream-narrow text-center py-3">
+      <section class="ios-section" aria-labelledby="welcome-heading">
+        <p class="ios-caption fw-semibold mb-2">
+          MAGMA Indonesia · PVMBG
+        </p>
+
+        <h1 id="welcome-heading" class="ios-large-title mb-3">
           Informasi Merapi yang mudah diakses semua orang.
         </h1>
 
-        <figure class="ma-welcome-logo-frame mx-auto my-3">
+        <figure class="my-4 d-flex justify-content-center">
           <img
             src="/images/logo.png"
             alt="Logo Inclusive Merapi Assistant: gunung berapi hijau dengan asap lembut, lengkung matahari kuning, dan tiga figur inklusif."
-            width="280"
-            height="208"
-            class="ma-welcome-logo"
+            width="240"
+            height="178"
+            class="img-fluid"
+            style="max-width: 240px; height: auto; border-radius: 18px;"
           >
         </figure>
 
-        <p class="mx-auto ma-muted ma-measure my-3" style="font-size: 1.05rem;">
-          Laporan resmi Gunung Merapi dari PVMBG dalam tampilan visual BISINDO untuk Mode Tuli atau panduan suara untuk Mode Netra.
+        <p class="ios-body mx-auto mb-4" style="color: var(--ios-label-secondary); max-width: 44ch;">
+          Laporan resmi aktivitas Gunung Merapi dalam tampilan visual BISINDO untuk Mode Tuli atau panduan suara untuk Mode Netra.
         </p>
 
-        <div class="d-grid gap-3 mx-auto mt-4" style="max-width: 340px;">
-          <NuxtLink to="/mode" class="ma-btn ma-btn-primary">
+        <div class="d-grid gap-2 mx-auto" style="max-width: 340px;">
+          <NuxtLink to="/mode" class="ios-btn ios-btn-primary">
             <span>Pilih Mode Aksesibilitas</span>
             <i class="bi bi-arrow-right" aria-hidden="true" />
           </NuxtLink>
@@ -42,24 +46,24 @@ onMounted(() => {
           <NuxtLink
             v-if="settings.modeSelected"
             to="/dashboard"
-            class="ma-btn ma-btn-outline"
+            class="ios-btn ios-btn-tinted"
           >
             <span>Lanjutkan ke Beranda</span>
           </NuxtLink>
 
           <NuxtLink
             to="/bantuan"
-            class="ma-btn ma-btn-outline"
+            class="ios-btn-plain justify-content-center mt-1"
           >
             <i class="bi bi-info-circle" aria-hidden="true" />
             <span>Bantuan &amp; Sumber Resmi</span>
           </NuxtLink>
         </div>
 
-        <p class="small ma-muted mt-4 mb-0">
+        <p class="ios-caption mt-4 mb-0">
           Sumber resmi: <strong>MAGMA Indonesia, PVMBG</strong>. Bukan kanal peringatan resmi PVMBG.
         </p>
-      </div>
-    </section>
+      </section>
+    </div>
   </AppShell>
 </template>

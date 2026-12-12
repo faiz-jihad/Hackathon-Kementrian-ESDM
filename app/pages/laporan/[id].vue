@@ -11,6 +11,7 @@ const bundle = ref<ReportBundle | null>(null)
 const explanation = ref<AiExplanationPayload | null>(null)
 const explaining = ref(false)
 const saveMessage = ref('')
+const showTtsBar = ref(false)
 
 useHead({
   title: computed(() =>
@@ -28,6 +29,20 @@ onMounted(async () => {
 
 const report = computed<OfficialMerapiReport | null>(() => bundle.value?.report || null)
 
+const maxHazardDistance = computed(() => {
+  if (!report.value) return '3 km'
+  const matches = `${report.value.hazardPotential} ${report.value.officialRecommendations.join(' ')}`.match(
+    /\b\d+(?:[.,]\d+)?\s*km\b/gi
+  )
+  if (!matches || matches.length === 0) return '3 km'
+  let maxVal = 0
+  for (const m of matches) {
+    const n = Number.parseFloat(m.replace(',', '.'))
+    if (Number.isFinite(n) && n > maxVal) maxVal = n
+  }
+  return maxVal > 0 ? `${maxVal} km` : '3 km'
+})
+
 async function triggerExplain() {
   if (!report.value) return
   explaining.value = true
@@ -38,7 +53,7 @@ async function triggerExplain() {
 async function handleSave() {
   if (!report.value) return
   await saveForOffline(report.value, explanation.value)
-  saveMessage.value = 'Laporan dan ringkasan berhasil disimpan ke perangkat untuk dibaca saat offline.'
+  saveMessage.value = 'Laporan dan ringkasan tersimpan untuk akses offline.'
 }
 
 const ttsLines = computed(() => {
@@ -67,13 +82,24 @@ const ttsFullScript = computed(() => ttsLines.value.join(' '))
 
 <template>
   <AppShell back-to="/laporan">
-    <div v-if="loading && !report" class="ma-section ma-card text-center" role="status" aria-live="polite">
-      Memuat detail laporan Gunung Merapi...
-    </div>
+    <UiLoadingSkeleton
+      v-if="loading && !report"
+      variant="dashboard"
+      :count="2"
+      label="Memuat detail laporan Gunung Merapi..."
+    />
 
     <template v-else-if="report">
-      <div v-if="saveMessage" class="ma-section ma-card-mint" role="status">
-        {{ saveMessage }}
+      <div
+        v-if="saveMessage"
+        class="ios-section ios-group-padded"
+        style="color: var(--ios-green); border-color: var(--ios-green);"
+        role="status"
+      >
+        <span class="ios-subhead fw-semibold" style="color: inherit;">
+          <i class="bi bi-check-circle-fill me-1" aria-hidden="true" />
+          {{ saveMessage }}
+        </span>
       </div>
 
       <!-- MODE A — TULI (Visual-First) -->
@@ -96,121 +122,190 @@ const ttsFullScript = computed(() => ttsLines.value.join(' '))
         @save="handleSave"
       />
 
-      <!-- MODE C — STANDARD -->
+      <!-- MODE C — STANDARD (Clean Editorial Desktop Bento + Mobile Sheet) -->
       <template v-else>
-        <section class="ma-section d-flex flex-wrap justify-content-between align-items-start gap-3">
-          <div>
-            <span class="small fw-bold ma-muted">{{ report.sourceAttribution }}</span>
-            <h1 class="ma-h1 mb-1">
-              {{ report.volcanoName }} — {{ report.reportDate }}
-            </h1>
-            <p class="small ma-muted mb-2">{{ report.publishedAtWib }}</p>
-            <StatusBadge :level="report.activityLevel" :status-label="report.activityStatus" />
-          </div>
+        <!-- Crisp Editorial Top Header (Zero Negative Margin Overlap Glitches) -->
+        <section class="ios-section" aria-labelledby="std-detail-title">
+          <div class="d-flex flex-wrap justify-content-between align-items-end gap-3">
+            <div>
+              <span class="ios-tag-official d-block mb-1">{{ report.sourceAttribution }}</span>
+              <h1 id="std-detail-title" class="ios-large-title mb-2">
+                {{ report.volcanoName }} — {{ report.reportDate }}
+              </h1>
+              <div class="d-flex flex-wrap align-items-center gap-2">
+                <StatusBadge :level="report.activityLevel" :status-label="report.activityStatus" />
+                <span class="ios-caption">· {{ report.publishedAtWib }} ({{ report.periodLabel }})</span>
+              </div>
+            </div>
 
-          <button
-            type="button"
-            class="ma-btn ma-btn-primary"
-            aria-label="Simpan laporan ini untuk akses offline"
-            @click="handleSave"
-          >
-            <i class="bi bi-bookmark-plus-fill" aria-hidden="true" />
-            <span>Simpan Laporan</span>
-          </button>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <button
+                v-if="settings.ttsEnabled"
+                type="button"
+                class="ios-btn ios-btn-tinted"
+                :aria-expanded="showTtsBar"
+                @click="showTtsBar = !showTtsBar"
+              >
+                <i class="bi bi-volume-up-fill" aria-hidden="true" />
+                <span>{{ showTtsBar ? 'Tutup Suara' : 'Dengar Laporan' }}</span>
+              </button>
+
+              <button
+                type="button"
+                class="ios-btn ios-btn-primary"
+                aria-label="Simpan laporan ini untuk akses offline"
+                @click="handleSave"
+              >
+                <i class="bi bi-bookmark-plus-fill" aria-hidden="true" />
+                <span>Simpan Offline</span>
+              </button>
+            </div>
+          </div>
         </section>
 
         <TtsPlayer
-          v-if="settings.ttsEnabled"
+          v-if="settings.ttsEnabled && showTtsBar"
           title="Pemutar Suara Laporan"
           :script-text="ttsFullScript"
           :transcript-points="ttsLines"
         />
 
-        <section class="ma-section ma-card" aria-labelledby="official-report-heading">
-          <span class="ma-badge mb-1">Data Resmi Terkunci</span>
-          <h2 id="official-report-heading" class="ma-h2 mb-3">Laporan Resmi</h2>
+        <!-- 12-Col Bento Grid Detail -->
+        <div class="bento-grid">
+          <!-- LEFT COLUMN (7 Cols): Verbatim Official PVMBG Report Card -->
+          <section class="bento-span-7" aria-labelledby="official-report-heading">
+            <div class="ios-group h-100">
+              <div class="ios-card-head">
+                <h2 id="official-report-heading" class="ios-headline mb-0">
+                  Laporan Resmi PVMBG (Terkunci)
+                </h2>
+                <span class="ios-tag-official">Verbatim</span>
+              </div>
 
-          <div class="ma-grid">
-            <div class="ma-col-half">
-              <h3 class="ma-h3">1. Pengamatan Visual &amp; Klimatologi</h3>
-              <p class="ma-measure mb-2">{{ report.visualSummary || 'Tidak ada keterangan tambahan dari laporan resmi.' }}</p>
-              <p v-if="report.visualOther" class="ma-measure mb-2">{{ report.visualOther }}</p>
-              <p v-if="report.climatologySummary" class="ma-measure mb-0 ma-muted">{{ report.climatologySummary }}</p>
-            </div>
+              <div class="ios-card-body">
+                <!-- Clean 3-Metric Inset Well -->
+                <div class="ios-metric-well mb-4">
+                  <div class="ios-metric-item">
+                    <span class="ios-caption">Level Resmi</span>
+                    <strong class="ios-metric-val">Lv. {{ report.activityLevel }}</strong>
+                  </div>
+                  <div class="ios-metric-item">
+                    <span class="ios-caption">Jarak Bahaya</span>
+                    <strong class="ios-metric-val">{{ maxHazardDistance }}</strong>
+                  </div>
+                  <div class="ios-metric-item">
+                    <span class="ios-caption">Jenis Gempa</span>
+                    <strong class="ios-metric-val">{{ report.seismicSummary.length }} jenis</strong>
+                  </div>
+                </div>
 
-            <div class="ma-col-half">
-              <h3 class="ma-h3">2. Ringkasan Kegempaan</h3>
-              <ul v-if="report.seismicSummary.length > 0" class="mb-0 ps-3 ma-measure">
-                <li v-for="(s, idx) in report.seismicSummary" :key="idx" class="mb-1">{{ s }}</li>
-              </ul>
-              <p v-else class="mb-0 ma-muted">Tidak ada keterangan tambahan dari laporan resmi.</p>
-            </div>
+                <div class="ios-callout-danger">
+                  <span class="ios-caption fw-bold d-block mb-1" style="color: var(--ios-red);">
+                    <i class="bi bi-exclamation-octagon-fill me-1" aria-hidden="true" />
+                    Potensi Bahaya Resmi PVMBG
+                  </span>
+                  <p class="ios-body fw-medium mb-0">{{ report.hazardPotential }}</p>
+                </div>
+              </div>
 
-            <div class="ma-col-full ma-card-danger">
-              <h3 class="ma-h3" style="color: var(--ma-danger);">3. Potensi Bahaya Resmi</h3>
-              <p class="mb-0 fw-semibold ma-measure">{{ report.hazardPotential }}</p>
-            </div>
+              <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 6px;">
+                <span class="ios-caption fw-semibold">Pengamatan Visual &amp; Klimatologi</span>
+                <p class="ios-body mb-1">{{ report.visualSummary || 'Tidak ada keterangan tambahan.' }}</p>
+                <p v-if="report.visualOther" class="ios-body mb-1">{{ report.visualOther }}</p>
+                <p v-if="report.climatologySummary" class="ios-subhead mb-0">{{ report.climatologySummary }}</p>
+              </div>
 
-            <div class="ma-col-full">
-              <h3 class="ma-h3">4. Rekomendasi Resmi PVMBG (Verbatim)</h3>
-              <ol class="mb-0 ps-3 ma-measure">
-                <li v-for="(rec, idx) in report.officialRecommendations" :key="idx" class="mb-2 fw-semibold">
-                  {{ rec }}
-                </li>
-              </ol>
+              <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 6px;">
+                <span class="ios-caption fw-semibold">Ringkasan Kegempaan</span>
+                <ul v-if="report.seismicSummary.length > 0" class="mb-0 ps-3 ios-body">
+                  <li v-for="(s, idx) in report.seismicSummary" :key="idx" class="mb-1">{{ s }}</li>
+                </ul>
+                <p v-else class="ios-subhead mb-0">Tidak ada keterangan tambahan.</p>
+              </div>
+
+              <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 6px;">
+                <span class="ios-caption fw-semibold" style="color: var(--ios-green);">
+                  Rekomendasi Resmi PVMBG (Verbatim)
+                </span>
+                <ol class="mb-0 ps-3 ios-body fw-medium">
+                  <li v-for="(rec, idx) in report.officialRecommendations" :key="idx" class="mb-1">
+                    {{ rec }}
+                  </li>
+                </ol>
+              </div>
             </div>
+          </section>
+
+          <!-- RIGHT COLUMN (5 Cols): AI Explanation + Sector Map Stacked Cleanly -->
+          <div class="bento-span-5 d-flex flex-column gap-4">
+            <section id="penjelasan" aria-labelledby="ai-section-heading">
+              <div class="ios-group">
+                <div class="ios-card-head">
+                  <div>
+                    <h2 id="ai-section-heading" class="ios-headline mb-0">
+                      Penjelasan Sederhana
+                    </h2>
+                    <span class="ios-tag-ai">AI · Bukan Resmi</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="ios-btn-plain"
+                    style="min-height: 38px; padding: 4px 10px;"
+                    :disabled="explaining"
+                    @click="triggerExplain"
+                  >
+                    <i class="bi bi-stars" aria-hidden="true" />
+                    <span>{{ explaining ? 'Memproses...' : 'Perbarui' }}</span>
+                  </button>
+                </div>
+
+                <template v-if="explanation">
+                  <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 4px;">
+                    <span class="ios-caption fw-semibold">Apa yang terjadi?</span>
+                    <p class="ios-body mb-0">{{ explanation.apaYangTerjadi }}</p>
+                  </div>
+                  <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 4px;">
+                    <span class="ios-caption fw-semibold">Apa artinya?</span>
+                    <p class="ios-body mb-0">{{ explanation.apaArtinya }}</p>
+                  </div>
+                  <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 4px;">
+                    <span class="ios-caption fw-semibold">Apa yang perlu dipahami?</span>
+                    <p class="ios-body mb-0">{{ explanation.apaYangPerluDipahami }}</p>
+                  </div>
+                  <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 4px;">
+                    <span class="ios-caption fw-semibold" style="color: var(--ios-green);">Rekomendasi resmi</span>
+                    <p class="ios-body fw-medium mb-0">{{ explanation.rekomendasiResmi }}</p>
+                  </div>
+                </template>
+
+                <div class="ios-card-foot">
+                  <p class="ios-caption mb-0">
+                    {{
+                      explanation?.disclaimer ||
+                      'Penjelasan ini membantu memahami laporan resmi dan bukan pengganti informasi PVMBG.'
+                    }}
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            <MerapiSectorMap :report="report" mode="standard" />
           </div>
-        </section>
 
-        <section id="penjelasan" class="ma-section ma-card-mint" aria-labelledby="ai-section-heading">
-          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-            <div>
-              <span class="ma-badge mb-2">
-                {{ explanation?.label || 'Penjelasan AI — Bukan Informasi Resmi' }}
-              </span>
-              <h2 id="ai-section-heading" class="ma-h2 mb-1">Penjelasan Sederhana</h2>
-            </div>
-
-            <button
-              type="button"
-              class="ma-btn ma-btn-coral"
-              :disabled="explaining"
-              @click="triggerExplain"
-            >
-              <i class="bi bi-stars" aria-hidden="true" />
-              <span>{{ explaining ? 'Menyederhanakan...' : 'Jelaskan dengan Bahasa Sederhana' }}</span>
-            </button>
+          <div class="bento-span-12">
+            <SourceAttribution
+              :source-attribution="report.sourceAttribution"
+              :published-at-wib="report.publishedAtWib"
+              :fetched-at="bundle?.fetchedAt"
+              :data-mode="bundle?.dataMode"
+              :disclaimer="report.disclaimer"
+            />
           </div>
-
-          <p class="small ma-measure mb-3">
-            {{
-              explanation?.disclaimer ||
-              'Penjelasan ini membantu memahami laporan resmi dan bukan pengganti informasi dari PVMBG.'
-            }}
-          </p>
-
-          <div v-if="explanation" class="ma-grid">
-            <article class="ma-card ma-col-half">
-              <h3 class="ma-h3">1. Apa yang terjadi?</h3>
-              <p class="mb-0 ma-measure">{{ explanation.apaYangTerjadi }}</p>
-            </article>
-            <article class="ma-card ma-col-half">
-              <h3 class="ma-h3">2. Apa artinya?</h3>
-              <p class="mb-0 ma-measure">{{ explanation.apaArtinya }}</p>
-            </article>
-            <article class="ma-card ma-col-half">
-              <h3 class="ma-h3">3. Apa yang perlu dipahami?</h3>
-              <p class="mb-0 ma-measure">{{ explanation.apaYangPerluDipahami }}</p>
-            </article>
-            <article class="ma-card ma-col-half">
-              <h3 class="ma-h3">4. Rekomendasi resmi</h3>
-              <p class="mb-0 fw-semibold ma-measure">{{ explanation.rekomendasiResmi }}</p>
-            </article>
-          </div>
-        </section>
+        </div>
       </template>
 
       <SourceAttribution
+        v-if="settings.mode !== 'standard'"
         :source-attribution="report.sourceAttribution"
         :published-at-wib="report.publishedAtWib"
         :fetched-at="bundle?.fetchedAt"

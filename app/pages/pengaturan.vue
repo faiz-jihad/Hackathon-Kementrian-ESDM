@@ -2,7 +2,7 @@
 import type { AccessibilityMode, FontScaleOption } from '../../shared/types/merapi'
 
 useHead({
-  title: 'Profil & Pengaturan Aksesibilitas — Inclusive Merapi Assistant',
+  title: 'Profil & Pengaturan — Inclusive Merapi Assistant',
 })
 
 const { settings, setMode, setFontScale, updateSetting } = useAccessibility()
@@ -10,32 +10,45 @@ const { settings, setMode, setFontScale, updateSetting } = useAccessibility()
 
 <template>
   <AppShell back-to="/dashboard">
-    <section class="ma-section">
-      <h1 class="ma-h1">Profil &amp; Pengaturan Aksesibilitas</h1>
-      <p class="ma-muted ma-measure mb-0">
-        Ganti mode aksesibilitas, kelola laporan tersimpan, dan sesuaikan tampilan atau suara sesuai kebutuhan Anda.
-      </p>
-    </section>
+    <div class="ios-stream-narrow">
+      <section class="ios-section ios-hero">
+        <h1 class="ios-large-title mb-1">Profil &amp; Pengaturan</h1>
+        <p class="ios-subhead mb-0">
+          Kelola mode aksesibilitas, ukuran teks, kontras, suara, dan arsip perangkat.
+        </p>
+      </section>
 
-    <section class="ma-section ma-card-cream" aria-labelledby="profil-shortcuts-heading">
-      <h2 id="profil-shortcuts-heading" class="ma-h3 mb-2">Akses Cepat Akun &amp; Arsip Perangkat</h2>
-      <div class="d-flex flex-wrap gap-2">
-        <NuxtLink to="/tersimpan" class="ma-btn ma-btn-primary" data-netra-cue="Membuka laporan tersimpan">
-          <i class="bi bi-bookmark-heart-fill" aria-hidden="true" />
-          <span>Laporan Tersimpan (Offline)</span>
-        </NuxtLink>
-        <NuxtLink to="/tentang" class="ma-btn ma-btn-outline" data-netra-cue="Membuka sumber resmi dan informasi aplikasi">
-          <i class="bi bi-info-circle" aria-hidden="true" />
-          <span>Sumber Resmi &amp; Tentang</span>
-        </NuxtLink>
-      </div>
-    </section>
+      <!-- Apple Settings Group: Archive & About -->
+      <section class="ios-section" aria-labelledby="profil-shortcuts-heading">
+        <h2 id="profil-shortcuts-heading" class="ios-section-label">Arsip &amp; Informasi</h2>
+        <div class="ios-group">
+          <NuxtLink to="/tersimpan" class="ios-row" data-netra-cue="Membuka laporan tersimpan">
+            <div class="d-flex align-items-center gap-3">
+              <span class="ios-squircle" style="background: var(--ios-green-tint); color: var(--ios-green);" aria-hidden="true">
+                <i class="bi bi-bookmark-fill" />
+              </span>
+              <span class="ios-headline">Laporan Tersimpan (Offline)</span>
+            </div>
+            <i class="bi bi-chevron-right" style="color: var(--ios-label-secondary);" aria-hidden="true" />
+          </NuxtLink>
 
-    <section class="ma-section">
-      <div class="ma-grid">
-        <article class="ma-card ma-col-half" aria-labelledby="set-mode-heading">
-          <h2 id="set-mode-heading" class="ma-h3 mb-2">1. Mode Aksesibilitas</h2>
-          <div class="d-flex flex-wrap gap-2" role="group" aria-label="Pilih mode aksesibilitas">
+          <NuxtLink to="/tentang" class="ios-row" data-netra-cue="Membuka sumber resmi dan informasi aplikasi">
+            <div class="d-flex align-items-center gap-3">
+              <span class="ios-squircle" style="background: var(--ios-indigo-bg); color: var(--ios-indigo);" aria-hidden="true">
+                <i class="bi bi-info-circle-fill" />
+              </span>
+              <span class="ios-headline">Sumber Resmi &amp; Tentang</span>
+            </div>
+            <i class="bi bi-chevron-right" style="color: var(--ios-label-secondary);" aria-hidden="true" />
+          </NuxtLink>
+        </div>
+      </section>
+
+      <!-- Apple Settings Group: Mode Picker -->
+      <section class="ios-section" aria-labelledby="set-mode-heading">
+        <h2 id="set-mode-heading" class="ios-section-label">Mode Aksesibilitas</h2>
+        <div class="ios-group-padded">
+          <div class="ios-segmented w-100" role="group" aria-label="Pilih mode aksesibilitas">
             <button
               v-for="m in ([
                 { id: 'tuli', label: 'Mode Tuli' },
@@ -44,152 +57,160 @@ const { settings, setMode, setFontScale, updateSetting } = useAccessibility()
               ] as Array<{ id: AccessibilityMode; label: string }>)"
               :key="m.id"
               type="button"
-              class="ma-btn"
-              :class="settings.mode === m.id ? 'ma-btn-primary' : 'ma-btn-outline'"
+              class="ios-segmented-item"
+              :class="{ 'is-active': settings.mode === m.id }"
               :aria-pressed="settings.mode === m.id"
               @click="setMode(m.id)"
             >
               {{ m.label }}
             </button>
           </div>
-        </article>
+        </div>
+      </section>
 
-        <article class="ma-card ma-col-half" aria-labelledby="set-font-heading">
-          <h2 id="set-font-heading" class="ma-h3 mb-2">2. Ukuran Huruf</h2>
-          <div class="d-flex flex-wrap gap-2" role="group" aria-label="Pilih ukuran huruf">
+      <!-- Apple Settings Group: Typography Scale -->
+      <section class="ios-section" aria-labelledby="set-font-heading">
+        <h2 id="set-font-heading" class="ios-section-label">Ukuran Huruf</h2>
+        <div class="ios-group-padded">
+          <div class="ios-segmented w-100" role="group" aria-label="Pilih ukuran huruf">
             <button
               v-for="scale in ([
                 { id: 'normal', label: 'Normal (16px)' },
                 { id: 'large', label: 'Besar (19px)' },
-                { id: 'xlarge', label: 'Sangat Besar (22px)' },
+                { id: 'xlarge', label: 'Ekstra (22px)' },
               ] as Array<{ id: FontScaleOption; label: string }>)"
               :key="scale.id"
               type="button"
-              class="ma-btn"
-              :class="settings.fontScale === scale.id ? 'ma-btn-primary' : 'ma-btn-outline'"
+              class="ios-segmented-item"
+              :class="{ 'is-active': settings.fontScale === scale.id }"
               :aria-pressed="settings.fontScale === scale.id"
               @click="setFontScale(scale.id)"
             >
               {{ scale.label }}
             </button>
           </div>
-        </article>
+        </div>
+      </section>
 
-        <article class="ma-card ma-col-half" aria-labelledby="set-visual-heading">
-          <h2 id="set-visual-heading" class="ma-h3 mb-3">3. Kontras, Spasi Teks, &amp; Gerakan</h2>
-          <div class="d-grid gap-2">
-            <label class="ma-switch-row" for="opt-high-contrast">
-              <span class="fw-semibold">Kontras Tinggi (Latar Gelap &amp; Fokus Kuning Terang)</span>
-              <input
-                id="opt-high-contrast"
-                class="form-check-input"
-                type="checkbox"
-                role="switch"
-                :checked="settings.highContrast"
-                @change="updateSetting('highContrast', !settings.highContrast, 'Pengaturan kontras tinggi diperbarui.')"
-              />
-            </label>
+      <!-- Apple Settings Group: Visual & Motion Switches -->
+      <section class="ios-section" aria-labelledby="set-visual-heading">
+        <h2 id="set-visual-heading" class="ios-section-label">Tampilan &amp; Gerakan</h2>
+        <div class="ios-group">
+          <label class="ios-row" for="opt-high-contrast" style="cursor: pointer;">
+            <span class="ios-headline">Kontras Tinggi (Gelap &amp; Fokus Kuning)</span>
+            <input
+              id="opt-high-contrast"
+              class="ios-switch"
+              type="checkbox"
+              role="switch"
+              :checked="settings.highContrast"
+              @change="updateSetting('highContrast', !settings.highContrast, 'Pengaturan kontras tinggi diperbarui.')"
+            />
+          </label>
 
-            <label class="ma-switch-row" for="opt-text-spacing">
-              <span class="fw-semibold">Spasi Teks Lega (Memudahkan Membaca Paragraf)</span>
-              <input
-                id="opt-text-spacing"
-                class="form-check-input"
-                type="checkbox"
-                role="switch"
-                :checked="settings.textSpacing"
-                @change="updateSetting('textSpacing', !settings.textSpacing, 'Pengaturan spasi teks diperbarui.')"
-              />
-            </label>
+          <label class="ios-row" for="opt-text-spacing" style="cursor: pointer;">
+            <span class="ios-headline">Spasi Teks Lega</span>
+            <input
+              id="opt-text-spacing"
+              class="ios-switch"
+              type="checkbox"
+              role="switch"
+              :checked="settings.textSpacing"
+              @change="updateSetting('textSpacing', !settings.textSpacing, 'Pengaturan spasi teks diperbarui.')"
+            />
+          </label>
 
-            <label class="ma-switch-row" for="opt-reduce-motion">
-              <span class="fw-semibold">Kurangi Animasi &amp; Transisi (Reduce Motion)</span>
-              <input
-                id="opt-reduce-motion"
-                class="form-check-input"
-                type="checkbox"
-                role="switch"
-                :checked="settings.reduceMotion"
-                @change="updateSetting('reduceMotion', !settings.reduceMotion, 'Pengaturan pengurangan animasi diperbarui.')"
-              />
-            </label>
-          </div>
-        </article>
+          <label class="ios-row" for="opt-reduce-motion" style="cursor: pointer;">
+            <span class="ios-headline">Kurangi Animasi &amp; Transisi</span>
+            <input
+              id="opt-reduce-motion"
+              class="ios-switch"
+              type="checkbox"
+              role="switch"
+              :checked="settings.reduceMotion"
+              @change="updateSetting('reduceMotion', !settings.reduceMotion, 'Pengaturan pengurangan animasi diperbarui.')"
+            />
+          </label>
+        </div>
+      </section>
 
-        <article class="ma-card ma-col-half" aria-labelledby="set-audio-heading">
-          <h2 id="set-audio-heading" class="ma-h3 mb-3">4. Text-to-Speech, Takarir, &amp; BISINDO</h2>
-          <div class="d-grid gap-2">
-            <label class="ma-switch-row" for="opt-tts">
-              <span class="fw-semibold">Aktifkan Tombol Text-to-Speech (Manual)</span>
-              <input
-                id="opt-tts"
-                class="form-check-input"
-                type="checkbox"
-                role="switch"
-                :checked="settings.ttsEnabled"
-                @change="updateSetting('ttsEnabled', !settings.ttsEnabled, 'Pengaturan pemutar suara TTS diperbarui.')"
-              />
-            </label>
+      <!-- Apple Settings Group: Audio, Captions & BISINDO -->
+      <section class="ios-section" aria-labelledby="set-audio-heading">
+        <h2 id="set-audio-heading" class="ios-section-label">Suara, Takarir &amp; BISINDO</h2>
+        <div class="ios-group">
+          <label class="ios-row" for="opt-tts" style="cursor: pointer;">
+            <span class="ios-headline">Pemutar Suara Text-to-Speech (Manual)</span>
+            <input
+              id="opt-tts"
+              class="ios-switch"
+              type="checkbox"
+              role="switch"
+              :checked="settings.ttsEnabled"
+              @change="updateSetting('ttsEnabled', !settings.ttsEnabled, 'Pengaturan pemutar suara TTS diperbarui.')"
+            />
+          </label>
 
-            <div class="py-2">
-              <span class="d-block fw-semibold mb-2">Kecepatan Suara TTS:</span>
-              <div class="d-flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  class="ma-btn"
-                  :class="settings.ttsRate === 'normal' ? 'ma-btn-primary' : 'ma-btn-outline'"
-                  :aria-pressed="settings.ttsRate === 'normal'"
-                  @click="updateSetting('ttsRate', 'normal', 'Kecepatan TTS diatur ke Normal.')"
-                >
-                  Normal (1.0x)
-                </button>
-                <button
-                  type="button"
-                  class="ma-btn"
-                  :class="settings.ttsRate === 'slow' ? 'ma-btn-primary' : 'ma-btn-outline'"
-                  :aria-pressed="settings.ttsRate === 'slow'"
-                  @click="updateSetting('ttsRate', 'slow', 'Kecepatan TTS diatur ke Pelan.')"
-                >
-                  Pelan (0.8x)
-                </button>
-              </div>
+          <div class="ios-row" style="flex-wrap: wrap;">
+            <span class="ios-headline">Kecepatan Suara</span>
+            <div class="ios-segmented" role="group" aria-label="Kecepatan suara TTS">
+              <button
+                type="button"
+                class="ios-segmented-item"
+                :class="{ 'is-active': settings.ttsRate === 'normal' }"
+                :aria-pressed="settings.ttsRate === 'normal'"
+                @click="updateSetting('ttsRate', 'normal', 'Kecepatan TTS diatur ke Normal.')"
+              >
+                1.0x
+              </button>
+              <button
+                type="button"
+                class="ios-segmented-item"
+                :class="{ 'is-active': settings.ttsRate === 'slow' }"
+                :aria-pressed="settings.ttsRate === 'slow'"
+                @click="updateSetting('ttsRate', 'slow', 'Kecepatan TTS diatur ke Pelan.')"
+              >
+                0.8x
+              </button>
             </div>
-
-            <label class="ma-switch-row" for="opt-captions">
-              <span class="fw-semibold">Selalu Tampilkan Transkrip &amp; Label Pendukung (Captions)</span>
-              <input
-                id="opt-captions"
-                class="form-check-input"
-                type="checkbox"
-                role="switch"
-                :checked="settings.captionsEnabled"
-                @change="updateSetting('captionsEnabled', !settings.captionsEnabled, 'Preferensi takarir dan transkrip diperbarui.')"
-              />
-            </label>
-
-            <label class="ma-switch-row" for="opt-bisindo">
-              <span class="fw-semibold">Prioritaskan Konten Bahasa Isyarat BISINDO (Saat Tersedia)</span>
-              <input
-                id="opt-bisindo"
-                class="form-check-input"
-                type="checkbox"
-                role="switch"
-                :checked="settings.bisindoPreferred"
-                @change="updateSetting('bisindoPreferred', !settings.bisindoPreferred, 'Preferensi bahasa isyarat BISINDO diperbarui.')"
-              />
-            </label>
           </div>
-        </article>
 
-        <article class="ma-card-cream ma-col-full" aria-labelledby="set-kb-heading">
-          <h2 id="set-kb-heading" class="ma-h3 mb-2">5. Panduan Navigasi Keyboard &amp; Screen Reader</h2>
-          <ul class="mb-0 ps-3 ma-measure">
-            <li class="mb-1"><kbd>Tab</kbd> / <kbd>Shift + Tab</kbd>: Berpindah antar tombol, tautan, dan kartu secara berurutan.</li>
-            <li class="mb-1"><kbd>Enter</kbd> atau <kbd>Spasi</kbd>: Memilih mode aksesibilitas, membuka laporan, atau memutar TTS.</li>
-            <li>Gunakan tautan <strong>Langsung ke Konten Utama</strong> pada awal halaman untuk melompati bilah navigasi.</li>
+          <label class="ios-row" for="opt-captions" style="cursor: pointer;">
+            <span class="ios-headline">Tampilkan Takarir Bahasa Indonesia</span>
+            <input
+              id="opt-captions"
+              class="ios-switch"
+              type="checkbox"
+              role="switch"
+              :checked="settings.captionsEnabled"
+              @change="updateSetting('captionsEnabled', !settings.captionsEnabled, 'Preferensi takarir diperbarui.')"
+            />
+          </label>
+
+          <label class="ios-row" for="opt-bisindo" style="cursor: pointer;">
+            <span class="ios-headline">Prioritaskan Konten BISINDO</span>
+            <input
+              id="opt-bisindo"
+              class="ios-switch"
+              type="checkbox"
+              role="switch"
+              :checked="settings.bisindoPreferred"
+              @change="updateSetting('bisindoPreferred', !settings.bisindoPreferred, 'Preferensi BISINDO diperbarui.')"
+            />
+          </label>
+        </div>
+      </section>
+
+      <!-- Apple Settings Group: Keyboard Guide -->
+      <section class="ios-section" aria-labelledby="set-kb-heading">
+        <h2 id="set-kb-heading" class="ios-section-label">Navigasi Keyboard &amp; Screen Reader</h2>
+        <div class="ios-group-padded">
+          <ul class="mb-0 ps-3 ios-subhead" style="color: var(--ios-label);">
+            <li class="mb-1"><kbd>Tab</kbd> / <kbd>Shift + Tab</kbd>: Berpindah antar kontrol secara berurutan.</li>
+            <li class="mb-1"><kbd>Enter</kbd> atau <kbd>Spasi</kbd>: Memilih mode, membuka laporan, atau memutar suara.</li>
+            <li>Gunakan tautan <strong>Langsung ke Konten Utama</strong> pada awal halaman untuk melompati navigasi.</li>
           </ul>
-        </article>
-      </div>
-    </section>
+        </div>
+      </section>
+    </div>
   </AppShell>
 </template>

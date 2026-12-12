@@ -21,77 +21,71 @@ function formatSavedDate(iso: string) {
 
 <template>
   <AppShell back-to="/dashboard">
-    <section class="ma-section">
-      <h1 class="ma-h1">Laporan Tersimpan</h1>
-      <p class="ma-muted ma-measure mb-0">
-        Daftar laporan yang telah Anda simpan di perangkat agar tetap dapat dibaca saat koneksi terputus.
-      </p>
-    </section>
+    <div class="ios-stream-narrow">
+      <section class="ios-section ios-hero">
+        <h1 class="ios-large-title mb-1">Laporan Tersimpan</h1>
+        <p class="ios-subhead mb-0">
+          Salinan laporan di perangkat agar tetap dapat dibuka tanpa koneksi internet.
+        </p>
+      </section>
 
-    <div
-      class="ma-section ma-banner"
-      style="background: #FEF3C7; color: #78350F; border-color: #B45309;"
-      role="note"
-    >
-      <strong>Perhatian:</strong> Laporan tersimpan merupakan salinan cache lokal pada waktu penyimpanan, bukan pembaruan langsung (*live*) dari MAGMA Indonesia.
-    </div>
+      <div class="ios-section ios-banner-warn" role="note">
+        <div class="small">
+          <strong>Catatan Cache Lokal:</strong> Laporan tersimpan merupakan arsip saat penyimpanan, bukan pembaruan langsung (<em>live</em>) dari MAGMA Indonesia.
+        </div>
+      </div>
 
-    <section v-if="savedReports.length === 0" class="ma-section ma-card text-center">
-      <i class="bi bi-bookmark fs-1 mb-2 d-block ma-muted" aria-hidden="true" />
-      <h2 class="ma-h3">Belum Ada Laporan Tersimpan</h2>
-      <p class="ma-muted ma-measure mx-auto mb-3">
-        Buka daftar laporan atau detail laporan Gunung Merapi, lalu tekan tombol <strong>Simpan</strong> untuk menyimpannya di perangkat.
-      </p>
-      <NuxtLink to="/laporan" class="ma-btn ma-btn-primary">
-        <span>Lihat Daftar Laporan</span>
-        <i class="bi bi-arrow-right" aria-hidden="true" />
-      </NuxtLink>
-    </section>
+      <UiEmptyState
+        v-if="savedReports.length === 0"
+        icon="bi-bookmark"
+        title="Belum Ada Laporan Tersimpan"
+        description="Buka daftar laporan atau detail laporan Gunung Merapi, lalu tekan Simpan untuk menyimpannya di perangkat."
+        action-label="Lihat Daftar Laporan"
+        action-to="/laporan"
+      />
 
-    <section v-else class="ma-section" aria-label="Daftar laporan tersimpan">
-      <div class="ma-grid">
-        <article
-          v-for="item in savedReports"
-          :key="item.id"
-          class="ma-card ma-col-half d-flex flex-column justify-content-between"
-          :aria-labelledby="`saved-${item.id}`"
-        >
-          <div>
-            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+      <section v-else class="ios-section" aria-label="Daftar laporan tersimpan">
+        <span class="ios-section-label">Tersedia Offline ({{ savedReports.length }})</span>
+
+        <div class="ios-group">
+          <article
+            v-for="item in savedReports"
+            :key="item.id"
+            class="ios-row"
+            style="flex-direction: column; align-items: stretch; gap: 8px; padding-top: 16px; padding-bottom: 16px;"
+            :aria-labelledby="`saved-${item.id}`"
+          >
+            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
               <div>
-                <span class="ma-badge mb-1">Tersedia Offline (Cache Lokal)</span>
-                <h2 :id="`saved-${item.id}`" class="ma-h3 mb-1">
+                <h2 :id="`saved-${item.id}`" class="ios-headline mb-1">
                   {{ item.report.volcanoName }} — {{ item.report.reportDate }}
                 </h2>
-                <p class="small ma-muted mb-0">
-                  <strong>Waktu Laporan Asli:</strong> {{ item.report.publishedAtWib }}
-                </p>
-                <p class="small ma-muted mb-0">
-                  <strong>Disimpan pada:</strong> {{ formatSavedDate(item.savedAt) }}
-                </p>
+                <p class="ios-caption mb-0">Terbit: {{ item.report.publishedAtWib }}</p>
+                <p class="ios-caption mb-0">Disimpan: {{ formatSavedDate(item.savedAt) }}</p>
               </div>
               <StatusBadge :level="item.report.activityLevel" :status-label="item.report.activityStatus" />
             </div>
-          </div>
 
-          <div class="d-flex flex-wrap gap-2 mt-3">
-            <NuxtLink :to="`/laporan/${item.id}`" class="ma-btn ma-btn-primary">
-              <span>Buka Laporan</span>
-              <i class="bi bi-arrow-right" aria-hidden="true" />
-            </NuxtLink>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-1">
+              <NuxtLink :to="`/laporan/${item.id}`" class="ios-btn-plain" style="padding-left: 0;">
+                <span>Buka Laporan</span>
+                <i class="bi bi-chevron-right" aria-hidden="true" />
+              </NuxtLink>
 
-            <button
-              type="button"
-              class="ma-btn ma-btn-outline"
-              :aria-label="`Hapus laporan tersimpan tanggal ${item.report.reportDate}`"
-              @click="deleteSaved(item.id)"
-            >
-              <i class="bi bi-trash" aria-hidden="true" />
-              <span>Hapus</span>
-            </button>
-          </div>
-        </article>
-      </div>
-    </section>
+              <button
+                type="button"
+                class="ios-btn-plain"
+                style="color: var(--ios-red);"
+                :aria-label="`Hapus laporan tersimpan tanggal ${item.report.reportDate}`"
+                @click="deleteSaved(item.id)"
+              >
+                <i class="bi bi-trash" aria-hidden="true" />
+                <span>Hapus</span>
+              </button>
+            </div>
+          </article>
+        </div>
+      </section>
+    </div>
   </AppShell>
 </template>

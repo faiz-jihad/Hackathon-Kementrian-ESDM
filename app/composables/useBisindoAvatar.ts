@@ -33,7 +33,27 @@ interface LoadedClipEntry {
   isValidated: boolean
 }
 
-function resolveConceptPosePreset(conceptId: string): {
+function formatConceptSegmentLabel(conceptId: string): string {
+  const upper = conceptId.toUpperCase()
+  const map: Record<string, string> = {
+    VOLCANO_STATUS: 'Status Gunung Merapi',
+    ALERT_LEVEL_NORMAL: 'Status Resmi: Normal',
+    ALERT_LEVEL_WASPADA: 'Status Resmi: Waspada',
+    ALERT_LEVEL_SIAGA: 'Status Resmi: Siaga',
+    ALERT_LEVEL_AWAS: 'Status Resmi: Awas',
+    VOLCANIC_ACTIVITY: 'Pengamatan Aktivitas Terbaru',
+    HAZARD_AREA_WARNING: 'Daerah Potensi Bahaya',
+    OFFICIAL_RECOMMENDATION: 'Rekomendasi Resmi PVMBG',
+    FOLLOW_OFFICER_GUIDANCE: 'Arahan Petugas Resmi',
+    REPORT_UPDATED: 'Pembaruan Pemberitahuan',
+  }
+  return map[upper] || conceptId.replace(/_/g, ' ')
+}
+
+export function resolveConceptPosePreset(
+  conceptId: string,
+  meaning = ''
+): {
   leftHandshape: HandshapePreset
   rightHandshape: HandshapePreset
   armIntensity: number
@@ -43,42 +63,128 @@ function resolveConceptPosePreset(conceptId: string): {
   markers: BisindoNonManualMarkers
 } {
   const upper = conceptId.toUpperCase()
-  if (upper.includes('AWAS') || upper.includes('HINDARI') || upper.includes('HAZARD')) {
+  const lowerMeaning = meaning.toLowerCase()
+
+  if (upper.includes('ALERT_LEVEL_')) {
+    if (upper.includes('AWAS') || lowerMeaning.includes('level iv') || lowerMeaning.includes('awas')) {
+      return {
+        leftHandshape: 'alert_stop',
+        rightHandshape: 'alert_stop',
+        armIntensity: 1.05,
+        palmForward: true,
+        headAngleX: 0.04,
+        headAngleY: 0.14,
+        markers: { facialExpression: 'serius_kritis', headMovement: 'tegas_lurus' },
+      }
+    }
+    if (upper.includes('SIAGA') || lowerMeaning.includes('level iii') || lowerMeaning.includes('siaga')) {
+      return {
+        leftHandshape: 'flat_calm',
+        rightHandshape: 'three_siaga',
+        armIntensity: 1.0,
+        palmForward: true,
+        headAngleX: 0.08,
+        headAngleY: -0.05,
+        markers: { facialExpression: 'waspada_tegas', headMovement: 'condong_depan' },
+      }
+    }
+    if (upper.includes('WASPADA') || lowerMeaning.includes('level ii') || lowerMeaning.includes('waspada')) {
+      return {
+        leftHandshape: 'flat_calm',
+        rightHandshape: 'two_waspada',
+        armIntensity: 0.98,
+        palmForward: true,
+        headAngleX: 0.06,
+        headAngleY: -0.04,
+        markers: { facialExpression: 'perhatian_terjaga', headMovement: 'tegak_fokus' },
+      }
+    }
+    if (upper.includes('NORMAL') || lowerMeaning.includes('level i') || lowerMeaning.includes('normal')) {
+      return {
+        leftHandshape: 'flat_calm',
+        rightHandshape: 'thumbs_normal',
+        armIntensity: 0.9,
+        palmForward: true,
+        headAngleX: 0.08,
+        headAngleY: 0.03,
+        markers: { facialExpression: 'tenang_terbuka', headMovement: 'anggukan_pelan' },
+      }
+    }
+  }
+
+  if (upper.includes('HAZARD') || upper.includes('HINDARI')) {
+    const highThreat =
+      lowerMeaning.includes('awanpanas') ||
+      lowerMeaning.includes('awan panas') ||
+      lowerMeaning.includes('eksplosif') ||
+      lowerMeaning.includes('5 km') ||
+      lowerMeaning.includes('7 km')
     return {
-      leftHandshape: 'alert_stop',
+      leftHandshape: highThreat ? 'alert_stop' : 'flat_calm',
       rightHandshape: 'alert_stop',
-      armIntensity: 1.05,
+      armIntensity: highThreat ? 1.05 : 0.96,
       palmForward: true,
       headAngleX: 0.04,
       headAngleY: 0.14,
       markers: { facialExpression: 'larangan_tegas', headMovement: 'geleng_halus' },
     }
   }
-  if (upper.includes('SIAGA')) {
-    return {
-      leftHandshape: 'flat_calm',
-      rightHandshape: 'three_siaga',
-      armIntensity: 1.0,
-      palmForward: true,
-      headAngleX: 0.08,
-      headAngleY: -0.05,
-      markers: { facialExpression: 'waspada_tegas', headMovement: 'condong_depan' },
+
+  if (upper.includes('VOLCANIC_ACTIVITY')) {
+    const countMatch = lowerMeaning.match(/\b(\d+)\s+kali\b/)
+    const eventCount = countMatch ? Number(countMatch[1]) : 0
+    if (
+      (lowerMeaning.includes('nihil') || lowerMeaning.includes('tenang')) &&
+      !lowerMeaning.includes('guguran') &&
+      !lowerMeaning.includes('awan panas')
+    ) {
+      return {
+        leftHandshape: 'flat_calm',
+        rightHandshape: 'flat_calm',
+        armIntensity: 0.88,
+        palmForward: true,
+        headAngleX: 0.05,
+        headAngleY: 0.02,
+        markers: { facialExpression: 'tenang_terbuka', headMovement: 'netral_tegak' },
+      }
     }
-  }
-  if (upper.includes('WASPADA')) {
+    if (lowerMeaning.includes('awan panas') || lowerMeaning.includes('letusan') || eventCount >= 5) {
+      return {
+        leftHandshape: 'alert_stop',
+        rightHandshape: 'open_five',
+        armIntensity: 1.02,
+        palmForward: true,
+        headAngleX: 0.07,
+        headAngleY: 0.04,
+        markers: { facialExpression: 'informatif_serius', headMovement: 'netral_stabil' },
+      }
+    }
+    const rightByCount: HandshapePreset =
+      eventCount === 1
+        ? 'index_point'
+        : eventCount === 2
+          ? 'two_waspada'
+          : eventCount === 3
+            ? 'three_siaga'
+            : 'open_five'
     return {
       leftHandshape: 'flat_calm',
-      rightHandshape: 'two_waspada',
-      armIntensity: 0.98,
+      rightHandshape: rightByCount,
+      armIntensity: 0.96,
       palmForward: true,
       headAngleX: 0.06,
-      headAngleY: -0.04,
-      markers: { facialExpression: 'perhatian_terjaga', headMovement: 'tegak_fokus' },
+      headAngleY: 0.03,
+      markers: { facialExpression: 'informatif_serius', headMovement: 'netral_stabil' },
     }
   }
+
   if (upper.includes('RECOMMENDATION') || upper.includes('OFFICER') || upper.includes('GUIDANCE')) {
+    const isProhibition =
+      lowerMeaning.includes('tidak melakukan') ||
+      lowerMeaning.includes('dilarang') ||
+      lowerMeaning.includes('hindari')
     return {
-      leftHandshape: 'flat_calm',
+      leftHandshape: isProhibition ? 'alert_stop' : 'flat_calm',
       rightHandshape: 'index_point',
       armIntensity: 0.96,
       palmForward: true,
@@ -87,22 +193,12 @@ function resolveConceptPosePreset(conceptId: string): {
       markers: { facialExpression: 'meyakinkan_tenang', headMovement: 'anggukan_mantap' },
     }
   }
-  if (upper.includes('NORMAL')) {
-    return {
-      leftHandshape: 'flat_calm',
-      rightHandshape: 'thumbs_normal',
-      armIntensity: 0.9,
-      palmForward: true,
-      headAngleX: 0.08,
-      headAngleY: 0.03,
-      markers: { facialExpression: 'tenang_terbuka', headMovement: 'anggukan_pelan' },
-    }
-  }
+
   return {
     leftHandshape: 'open_five',
     rightHandshape: 'open_five',
     armIntensity: 0.95,
-    palmForward: false,
+    palmForward: true,
     headAngleX: 0.05,
     headAngleY: 0.04,
     markers: { facialExpression: 'fokus_informatif', headMovement: 'netral_tegak' },
@@ -301,6 +397,7 @@ export function useBisindoAvatar() {
       mixer.stopAllAction()
       mixer = null
     }
+    activeAction = null
     if (humanforgeAvatar) {
       humanforgeAvatar.dispose()
       humanforgeAvatar = null
@@ -354,7 +451,7 @@ export function useBisindoAvatar() {
     nextAction.clampWhenFinished = true
     nextAction.timeScale = playbackSpeed.value
 
-    if (activeAction && activeAction !== nextAction) {
+    if (activeAction && activeAction !== nextAction && activeAction.getMixer() === mixer) {
       activeAction.crossFadeTo(nextAction, 0.25, true)
     }
 
@@ -490,7 +587,7 @@ export function useBisindoAvatar() {
         } else if (options.fallbackConcepts?.length) {
           const baseOrder = loadedClips.length
           for (const fb of options.fallbackConcepts) {
-            const pose = resolveConceptPosePreset(fb.concept_id)
+            const pose = resolveConceptPosePreset(fb.concept_id, fb.meaning)
             const previewClip = buildAnatomicalPoseClip(humanforgeAvatar.skeleton, {
               label: `${fb.concept_id}_${fb.order}`,
               leftHandshape: pose.leftHandshape,
@@ -504,7 +601,7 @@ export function useBisindoAvatar() {
             if (previewClip) {
               loadedClips.push({
                 clip: previewClip,
-                phrase: fb.concept_id.replace(/_/g, ' '),
+                phrase: formatConceptSegmentLabel(fb.concept_id),
                 conceptId: fb.concept_id,
                 subtitle: fb.meaning,
                 nonManualMarkers: pose.markers,

@@ -73,6 +73,9 @@ function decodeHtmlEntities(text: string): string {
     .replace(/&amp;/gi, '&')
     .replace(/&quot;/gi, '"')
     .replace(/&#039;/g, "'")
+    .replace(/\(\s+/g, '(')
+    .replace(/\s+\)/g, ')')
+    .replace(/\s+\./g, '.')
     .replace(/\s+/g, ' ')
     .trim()
 }

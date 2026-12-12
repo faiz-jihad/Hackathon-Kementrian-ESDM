@@ -12,11 +12,11 @@ onMounted(async () => {
 
 <template>
   <AppShell back-to="/dashboard">
-    <div class="ma-tuli-stream">
-      <section class="ma-section">
-        <h1 class="ma-h1 mb-1">Bantuan &amp; Informasi Visual</h1>
-        <p class="ma-muted ma-measure mb-0">
-          Panduan cepat memahami status Gunung Merapi, notifikasi visual perubahan status, dan tanya jawab teks.
+    <div class="ios-stream-narrow">
+      <section class="ios-section ios-hero">
+        <h1 class="ios-large-title mb-1">Bantuan &amp; Informasi</h1>
+        <p class="ios-subhead mb-0">
+          Panduan memahami status Gunung Merapi dan tanya jawab visual.
         </p>
       </section>
 
@@ -28,49 +28,57 @@ onMounted(async () => {
         :fetched-at="latestBundle.fetchedAt"
       />
 
-      <section class="ma-section ma-card" aria-labelledby="bantuan-level-heading">
-        <h2 id="bantuan-level-heading" class="ma-h2 mb-3">Arti 4 Level Aktivitas Gunung Merapi</h2>
-        <div class="d-grid gap-2">
-          <div class="p-3 rounded-3 border">
-            <StatusBadge :level="1" status-label="Level I (Normal)" />
-            <p class="small ma-muted mb-0 mt-1">Aktivitas dasar normal, belum ada peningkatan gejala erupsi.</p>
+      <section class="ios-section" aria-labelledby="bantuan-level-heading">
+        <h2 id="bantuan-level-heading" class="ios-section-label">
+          Arti 4 Level Aktivitas Merapi
+        </h2>
+        <div class="ios-group">
+          <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 6px;">
+            <StatusBadge :level="1" status-label="Level I — Normal" />
+            <p class="ios-subhead mb-0" style="color: var(--ios-label);">
+              Aktivitas dasar normal, belum ada peningkatan gejala erupsi.
+            </p>
           </div>
-          <div class="p-3 rounded-3 border">
-            <StatusBadge :level="2" status-label="Level II (Waspada)" />
-            <p class="small ma-muted mb-0 mt-1">Aktivitas mulai meningkat di atas normal. Hindari area puncak.</p>
+          <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 6px;">
+            <StatusBadge :level="2" status-label="Level II — Waspada" />
+            <p class="ios-subhead mb-0" style="color: var(--ios-label);">
+              Aktivitas mulai meningkat di atas normal. Hindari area puncak.
+            </p>
           </div>
-          <div class="p-3 rounded-3 border">
-            <StatusBadge :level="3" status-label="Level III (Siaga)" />
-            <p class="small ma-muted mb-0 mt-1">Potensi bahaya guguran lava &amp; awan panas meningkat. Zona bahaya dilarang dimasuki.</p>
+          <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 6px;">
+            <StatusBadge :level="3" status-label="Level III — Siaga" />
+            <p class="ios-subhead mb-0" style="color: var(--ios-label);">
+              Potensi bahaya guguran lava &amp; awan panas meningkat. Zona bahaya dilarang dimasuki.
+            </p>
           </div>
-          <div class="p-3 rounded-3 border">
-            <StatusBadge :level="4" status-label="Level IV (Awas)" />
-            <p class="small ma-muted mb-0 mt-1">Tingkat bahaya tertinggi. Ikuti seluruh arahan resmi PVMBG dan otoritas setempat.</p>
+          <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 6px;">
+            <StatusBadge :level="4" status-label="Level IV — Awas" />
+            <p class="ios-subhead mb-0" style="color: var(--ios-label);">
+              Tingkat bahaya tertinggi. Ikuti seluruh arahan resmi PVMBG dan otoritas setempat.
+            </p>
           </div>
         </div>
       </section>
 
-      <section class="ma-section ma-card-cream" aria-labelledby="bantuan-links-heading">
-        <h2 id="bantuan-links-heading" class="ma-h3 mb-2">Sumber Resmi &amp; Akses Offline</h2>
-        <p class="small ma-muted ma-measure mb-3">
-          Seluruh status resmi berasal dari MAGMA Indonesia, PVMBG. Aplikasi ini bukan kanal peringatan resmi PVMBG.
-        </p>
-        <div class="d-flex flex-wrap gap-2">
-          <NuxtLink to="/tersimpan" class="ma-btn ma-btn-primary">
-            <i class="bi bi-bookmark-heart-fill" aria-hidden="true" />
-            <span>Laporan Tersimpan</span>
+      <section class="ios-section" aria-labelledby="bantuan-links-heading">
+        <h2 id="bantuan-links-heading" class="ios-section-label">
+          Sumber Resmi &amp; Offline
+        </h2>
+        <div class="ios-group">
+          <NuxtLink to="/tersimpan" class="ios-row">
+            <span class="ios-headline">Laporan Tersimpan</span>
+            <i class="bi bi-chevron-right" style="color: var(--ios-label-secondary);" aria-hidden="true" />
           </NuxtLink>
-          <NuxtLink to="/tentang" class="ma-btn ma-btn-outline">
-            <i class="bi bi-info-circle" aria-hidden="true" />
-            <span>Tentang Aplikasi</span>
+          <NuxtLink to="/tentang" class="ios-row">
+            <span class="ios-headline">Tentang Aplikasi</span>
+            <i class="bi bi-chevron-right" style="color: var(--ios-label-secondary);" aria-hidden="true" />
           </NuxtLink>
-          <NuxtLink to="/offline" class="ma-btn ma-btn-outline">
-            <i class="bi bi-wifi-off" aria-hidden="true" />
-            <span>Cek Mode Offline</span>
+          <NuxtLink to="/offline" class="ios-row">
+            <span class="ios-headline">Status Mode Offline</span>
+            <i class="bi bi-chevron-right" style="color: var(--ios-label-secondary);" aria-hidden="true" />
           </NuxtLink>
         </div>
       </section>
     </div>
   </AppShell>
 </template>
-

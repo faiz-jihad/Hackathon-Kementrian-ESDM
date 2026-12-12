@@ -7,7 +7,7 @@ useHead({
 })
 
 const storage = useOfflineStorage()
-const { savedReports, refreshSavedList, isOnline, syncNetworkStatus } = useMerapiData()
+const { savedReports, refreshSavedList, syncNetworkStatus } = useMerapiData()
 
 const cachedLatest = ref<ReportBundle | null>(null)
 
@@ -26,95 +26,82 @@ const hasRealCache = computed(() => Boolean(cachedLatest.value) || savedReports.
 
 <template>
   <AppShell back-to="/dashboard">
-    <section class="ma-section text-center">
-      <MerapiIllustration variant="offline" />
-      <h1 class="ma-h1">Anda Sedang Offline</h1>
-      <p class="ma-muted ma-measure mx-auto mb-0">
-        Koneksi internet tidak tersedia. Anda masih dapat membaca laporan yang sudah tersimpan.
-      </p>
-    </section>
+    <div class="ios-stream-narrow">
+      <section class="ios-section ios-hero">
+        <h1 class="ios-large-title mb-1">Mode Offline</h1>
+        <p class="ios-subhead mb-0">
+          Koneksi internet tidak tersedia. Anda masih dapat membaca salinan laporan yang tersimpan di perangkat.
+        </p>
+      </section>
 
-    <div
-      v-if="hasRealCache && cachedLatest"
-      class="ma-section ma-banner"
-      style="background: #FEF3C7; color: #78350F; border-color: #B45309;"
-      role="status"
-    >
-      <strong>Label Data Cache (Mungkin Tidak Terbaru):</strong>
-      Menampilkan data sinkronisasi terakhir ({{ cachedLatest.fetchedAt }}). Data ini bukan pembaruan live dari server MAGMA.
-    </div>
-
-    <div
-      v-else
-      class="ma-section ma-banner"
-      style="background: #FEF3C7; color: #78350F; border-color: #B45309;"
-      role="status"
-    >
-      <strong>Mode Simulasi Offline (Belum Ada Cache):</strong>
-      Perangkat belum pernah menyimpan laporan MAGMA sebelumnya. Menampilkan data simulasi bawaan agar aplikasi tetap dapat dipelajari.
-    </div>
-
-    <section class="ma-section ma-card" aria-labelledby="offline-latest-heading">
-      <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
-        <div>
-          <span class="ma-badge mb-1">
-            {{ hasRealCache ? 'Cache Tersimpan di Perangkat' : 'Data Simulasi Bawaan' }}
-          </span>
-          <h2 id="offline-latest-heading" class="ma-h2 mb-1">
-            {{ activeOfflineReport.volcanoName }} — {{ activeOfflineReport.reportDate }}
-          </h2>
-          <p class="small ma-muted mb-0">{{ activeOfflineReport.publishedAtWib }}</p>
+      <div
+        v-if="hasRealCache && cachedLatest"
+        class="ios-section ios-banner-warn"
+        role="status"
+      >
+        <div class="small">
+          <strong>Salinan Cache Lokal:</strong> Menampilkan sinkronisasi terakhir ({{ cachedLatest.fetchedAt }}). Bukan pembaruan langsung (<em>live</em>).
         </div>
-        <StatusBadge
-          :level="activeOfflineReport.activityLevel"
-          :status-label="activeOfflineReport.activityStatus"
-        />
       </div>
 
-      <p class="ma-measure mb-2">{{ activeOfflineExplanation.apaYangTerjadi }}</p>
-      <p class="fw-semibold ma-measure mb-3">{{ activeOfflineReport.hazardPotential }}</p>
+      <div
+        v-else
+        class="ios-section ios-banner-warn"
+        role="status"
+      >
+        <div class="small">
+          <strong>Simulasi Bawaan (Belum Ada Cache):</strong> Perangkat belum menyimpan laporan sebelumnya. Menampilkan data contoh agar aplikasi tetap dapat dipelajari.
+        </div>
+      </div>
 
-      <NuxtLink :to="`/laporan/${activeOfflineReport.id}`" class="ma-btn ma-btn-primary">
-        <span>Baca Laporan Offline Lengkap</span>
-        <i class="bi bi-arrow-right" aria-hidden="true" />
-      </NuxtLink>
-    </section>
+      <section class="ios-section" aria-labelledby="offline-latest-heading">
+        <span class="ios-section-label">
+          {{ hasRealCache ? 'Tersedia di Perangkat' : 'Data Simulasi' }}
+        </span>
 
-    <section v-if="savedReports.length > 0" class="ma-section ma-card" aria-labelledby="offline-saved-heading">
-      <h2 id="offline-saved-heading" class="ma-h3 mb-3">Laporan Tersimpan Lainnya</h2>
-      <div class="ma-grid">
-        <div
-          v-for="item in savedReports"
-          :key="item.id"
-          class="ma-col-half ma-card-cream d-flex flex-wrap justify-content-between align-items-center gap-2"
-        >
-          <div>
-            <strong>{{ item.report.reportDate }}</strong> ({{ item.report.periodLabel }})
-            <div class="small ma-muted">{{ item.report.activityStatus }}</div>
+        <div class="ios-group-padded">
+          <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+            <div>
+              <h2 id="offline-latest-heading" class="ios-title-2 mb-1">
+                {{ activeOfflineReport.volcanoName }} — {{ activeOfflineReport.reportDate }}
+              </h2>
+              <p class="ios-caption mb-0">{{ activeOfflineReport.publishedAtWib }}</p>
+            </div>
+            <StatusBadge
+              :level="activeOfflineReport.activityLevel"
+              :status-label="activeOfflineReport.activityStatus"
+            />
           </div>
-          <NuxtLink :to="`/laporan/${item.id}`" class="ma-btn ma-btn-outline">
-            Buka
+
+          <p class="ios-body mb-2">{{ activeOfflineExplanation.apaYangTerjadi }}</p>
+          <p class="ios-subhead fw-semibold mb-3" style="color: var(--ios-label);">
+            {{ activeOfflineReport.hazardPotential }}
+          </p>
+
+          <NuxtLink :to="`/laporan/${activeOfflineReport.id}`" class="ios-btn ios-btn-primary">
+            <span>Baca Laporan Lengkap</span>
+            <i class="bi bi-arrow-right" aria-hidden="true" />
           </NuxtLink>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <section class="ma-section d-flex flex-wrap align-items-center gap-2">
-      <NuxtLink to="/dashboard" class="ma-btn ma-btn-outline">
-        <i class="bi bi-house-door" aria-hidden="true" />
-        <span>Kembali ke Dashboard</span>
-      </NuxtLink>
-      <span v-if="isOnline" class="ma-badge ma-status-1">
-        Koneksi kembali online — Anda dapat memuat ulang laporan terbaru
-      </span>
-    </section>
-
-    <SourceAttribution
-      :source-attribution="activeOfflineReport.sourceAttribution"
-      :published-at-wib="activeOfflineReport.publishedAtWib"
-      :fetched-at="cachedLatest?.fetchedAt"
-      :data-mode="hasRealCache ? 'cache' : 'simulation'"
-      :disclaimer="activeOfflineReport.disclaimer"
-    />
+      <section v-if="savedReports.length > 0" class="ios-section" aria-labelledby="offline-saved-heading">
+        <h2 id="offline-saved-heading" class="ios-section-label">Laporan Tersimpan Lainnya</h2>
+        <div class="ios-group">
+          <NuxtLink
+            v-for="item in savedReports"
+            :key="item.id"
+            :to="`/laporan/${item.id}`"
+            class="ios-row"
+          >
+            <div>
+              <strong class="ios-headline d-block">{{ item.report.reportDate }} ({{ item.report.periodLabel }})</strong>
+              <span class="ios-caption">{{ item.report.activityStatus }}</span>
+            </div>
+            <i class="bi bi-chevron-right" style="color: var(--ios-label-secondary);" aria-hidden="true" />
+          </NuxtLink>
+        </div>
+      </section>
+    </div>
   </AppShell>
 </template>

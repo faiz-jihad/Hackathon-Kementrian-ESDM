@@ -30,165 +30,158 @@ function highlightKeywords(text: string): Array<{ text: string; isKeyword: boole
 
 <template>
   <div>
-    <!-- Visual-First Top Header -->
-    <section class="ma-section d-flex flex-wrap justify-content-between align-items-start gap-3">
-      <div>
-        <span class="ma-badge mb-2">
-          <i class="bi bi-eye-fill" aria-hidden="true" />
-          <span>Mode Tuli — Ringkasan Visual</span>
-        </span>
-        <h1 class="ma-h1 mb-1">{{ report.volcanoName }} — {{ report.reportDate }}</h1>
-        <p class="small ma-muted mb-2">{{ report.publishedAtWib }} · {{ report.sourceAttribution }}</p>
-        <StatusBadge :level="report.activityLevel" :status-label="report.activityStatus" />
-      </div>
-
-      <button type="button" class="ma-btn ma-btn-primary" @click="emit('save')">
-        <i class="bi bi-bookmark-plus-fill" aria-hidden="true" />
-        <span>Simpan Laporan</span>
-      </button>
-    </section>
-
-    <!-- 4 Visually Separated Cards (Apa yang terjadi? / Apa artinya? / Apa yang perlu dipahami? / Rekomendasi resmi?) -->
-    <section id="penjelasan" class="ma-section ma-card-mint" aria-labelledby="tuli-interpret-heading">
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+    <!-- Clean Editorial Header -->
+    <section class="ios-section">
+      <div class="d-flex flex-wrap justify-content-between align-items-end gap-3">
         <div>
-          <span class="ma-badge mb-2">
-            {{ explanation?.label || 'Penjelasan AI — Bukan Informasi Resmi' }}
-          </span>
-          <h2 id="tuli-interpret-heading" class="ma-h2 mb-0">Penjelasan Bahasa Sederhana</h2>
+          <span class="ios-tag-official d-block mb-1">Mode Tuli · Ringkasan Visual</span>
+          <h1 class="ios-large-title mb-2">{{ report.volcanoName }} — {{ report.reportDate }}</h1>
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <StatusBadge :level="report.activityLevel" :status-label="report.activityStatus" />
+            <span class="ios-caption">· {{ report.publishedAtWib }} ({{ report.periodLabel }})</span>
+          </div>
         </div>
 
-        <button
-          type="button"
-          class="ma-btn ma-btn-coral"
-          :disabled="explaining"
-          @click="emit('explain')"
-        >
-          <i class="bi bi-stars" aria-hidden="true" />
-          <span>{{ explaining ? 'Menyederhanakan...' : 'Jelaskan dengan Bahasa Sederhana' }}</span>
+        <button type="button" class="ios-btn ios-btn-primary" @click="emit('save')">
+          <i class="bi bi-bookmark-plus-fill" aria-hidden="true" />
+          <span>Simpan Offline</span>
         </button>
       </div>
+    </section>
 
-      <p class="small ma-measure mb-3">
-        {{ explanation?.disclaimer || 'Penjelasan ini membantu memahami laporan resmi dan bukan pengganti informasi dari PVMBG.' }}
-      </p>
+    <!-- Desktop 12-Col Bento | Mobile Clean Vertical Stack -->
+    <div class="bento-grid">
+      <div class="bento-span-7 d-flex flex-column gap-4">
+        <TuliBisindoVideo
+          :report="report"
+          :explanation="explanation"
+          heading-id="tuli-detail-bisindo"
+        />
 
-      <div v-if="explanation" class="ma-grid">
-        <article class="ma-card ma-col-half">
-          <div class="d-flex align-items-center gap-2 mb-2">
-            <i class="bi bi-eye-fill fs-5" style="color: var(--ma-coral-deep);" aria-hidden="true" />
-            <h3 class="ma-h3 mb-0">Apa yang terjadi?</h3>
+        <section class="ios-group" aria-labelledby="tuli-detail-rec">
+          <div class="ios-card-head">
+            <h2 id="tuli-detail-rec" class="ios-headline mb-0">
+              Rekomendasi Resmi PVMBG (Verbatim)
+            </h2>
+            <span class="ios-tag-official">Terkunci</span>
           </div>
-          <p class="mb-0 ma-measure">
-            <template v-for="(chunk, idx) in highlightKeywords(explanation.apaYangTerjadi)" :key="idx">
-              <span v-if="chunk.isKeyword" class="ma-keyword-pill">{{ chunk.text }}</span>
-              <span v-else>{{ chunk.text }}</span>
-            </template>
-          </p>
-        </article>
 
-        <article class="ma-card ma-col-half">
-          <div class="d-flex align-items-center gap-2 mb-2">
-            <i class="bi bi-activity fs-5" style="color: var(--ma-purple-deep);" aria-hidden="true" />
-            <h3 class="ma-h3 mb-0">Apa artinya?</h3>
+          <div
+            v-for="(rec, idx) in report.officialRecommendations"
+            :key="idx"
+            class="ios-row"
+            style="align-items: flex-start;"
+          >
+            <span class="ios-body fw-medium mb-0">{{ idx + 1 }}. {{ rec }}</span>
           </div>
-          <p class="mb-0 ma-measure">{{ explanation.apaArtinya }}</p>
-        </article>
+        </section>
 
-        <article class="ma-card ma-col-half">
-          <div class="d-flex align-items-center gap-2 mb-2">
-            <i class="bi bi-geo-alt-fill fs-5" style="color: var(--ma-coral-deep);" aria-hidden="true" />
-            <h3 class="ma-h3 mb-0">Apa yang perlu dipahami?</h3>
-          </div>
-          <p class="mb-0 ma-measure">
-            <template v-for="(chunk, idx) in highlightKeywords(explanation.apaYangPerluDipahami)" :key="idx">
-              <span v-if="chunk.isKeyword" class="ma-keyword-pill">{{ chunk.text }}</span>
-              <span v-else>{{ chunk.text }}</span>
-            </template>
-          </p>
-        </article>
+        <!-- Collapsible Full Official Report -->
+        <section class="ios-group" aria-labelledby="tuli-raw-heading">
+          <button
+            type="button"
+            class="ios-row"
+            :aria-expanded="showOfficialAccordion"
+            aria-controls="tuli-official-raw-body"
+            @click="showOfficialAccordion = !showOfficialAccordion"
+          >
+            <span id="tuli-raw-heading" class="ios-headline">Teks Resmi Lengkap PVMBG</span>
+            <i
+              class="bi"
+              :class="showOfficialAccordion ? 'bi-chevron-up' : 'bi-chevron-down'"
+              style="color: var(--ios-label-secondary);"
+              aria-hidden="true"
+            />
+          </button>
 
-        <article class="ma-card ma-col-half">
-          <div class="d-flex align-items-center gap-2 mb-2">
-            <i class="bi bi-shield-check fs-5" style="color: var(--ma-green-deep);" aria-hidden="true" />
-            <h3 class="ma-h3 mb-0">Apa rekomendasi resmi?</h3>
-          </div>
-          <p class="mb-0 fw-semibold ma-measure">{{ explanation.rekomendasiResmi }}</p>
-        </article>
-
-        <article v-if="explanation.glossary?.length" class="ma-card ma-col-full">
-          <h3 class="ma-h3">Glosarium Istilah Teknis</h3>
-          <dl class="mb-0 ma-measure">
-            <div v-for="g in explanation.glossary" :key="g.term" class="mb-2">
-              <dt class="fw-bold">{{ g.term }}</dt>
-              <dd class="ma-muted mb-0">{{ g.meaning }}</dd>
+          <div v-if="showOfficialAccordion" id="tuli-official-raw-body">
+            <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 4px;">
+              <span class="ios-caption fw-semibold">Pengamatan Visual &amp; Klimatologi</span>
+              <p class="ios-body mb-1">{{ report.visualSummary }}</p>
+              <p v-if="report.visualOther" class="ios-body mb-1">{{ report.visualOther }}</p>
+              <p class="ios-subhead mb-0">{{ report.climatologySummary }}</p>
             </div>
-          </dl>
-        </article>
-      </div>
-    </section>
-
-    <!-- Prominent Text-Based Official Recommendations -->
-    <section class="ma-section ma-card" aria-labelledby="tuli-detail-rec">
-      <div class="d-flex align-items-center gap-2 mb-2">
-        <i class="bi bi-check2-circle fs-4" style="color: var(--ma-green-deep);" aria-hidden="true" />
-        <h2 id="tuli-detail-rec" class="ma-h2 mb-0">Rekomendasi Resmi PVMBG (Verbatim)</h2>
-      </div>
-      <ol class="mb-0 ps-3 ma-measure">
-        <li v-for="(rec, idx) in report.officialRecommendations" :key="idx" class="mb-2 fw-semibold">
-          {{ rec }}
-        </li>
-      </ol>
-    </section>
-
-    <!-- BISINDO Video Explanation Component -->
-    <TuliBisindoVideo
-      :report="report"
-      :explanation="explanation"
-      heading-id="tuli-detail-bisindo"
-    />
-
-    <!-- Collapsible Full Official PVMBG Report -->
-    <section class="ma-section ma-card" aria-labelledby="tuli-raw-heading">
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <div>
-          <span class="ma-badge mb-1">Verifikasi Teks Resmi</span>
-          <h2 id="tuli-raw-heading" class="ma-h2 mb-0">Laporan Resmi Lengkap PVMBG</h2>
-        </div>
-
-        <button
-          type="button"
-          class="ma-btn ma-btn-outline"
-          :aria-expanded="showOfficialAccordion"
-          aria-controls="tuli-official-raw-body"
-          @click="showOfficialAccordion = !showOfficialAccordion"
-        >
-          <i class="bi bi-file-text" aria-hidden="true" />
-          <span>{{ showOfficialAccordion ? 'Tutup Teks Asli' : 'Lihat Teks Asli Lengkap' }}</span>
-        </button>
+            <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 4px;">
+              <span class="ios-caption fw-semibold">Ringkasan Kegempaan</span>
+              <ul class="mb-0 ps-3 ios-body">
+                <li v-for="(s, idx) in report.seismicSummary" :key="idx" class="mb-1">{{ s }}</li>
+              </ul>
+            </div>
+            <div class="ios-card-body">
+              <div class="ios-callout-danger">
+                <span class="ios-caption fw-bold d-block mb-1" style="color: var(--ios-red);">Potensi Bahaya Resmi</span>
+                <p class="ios-body fw-medium mb-0">{{ report.hazardPotential }}</p>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
 
-      <div v-if="showOfficialAccordion" id="tuli-official-raw-body" class="mt-3 pt-3 border-top ma-grid">
-        <div class="ma-col-half">
-          <h3 class="ma-h3">Pengamatan Visual &amp; Klimatologi</h3>
-          <p class="ma-measure mb-2">{{ report.visualSummary }}</p>
-          <p v-if="report.visualOther" class="ma-measure mb-2">{{ report.visualOther }}</p>
-          <p class="ma-measure mb-0 ma-muted">{{ report.climatologySummary }}</p>
-        </div>
+      <div class="bento-span-5 d-flex flex-column gap-4">
+        <section id="penjelasan" class="ios-group" aria-labelledby="tuli-interpret-heading">
+          <div class="ios-card-head">
+            <div>
+              <h2 id="tuli-interpret-heading" class="ios-headline mb-0">Penjelasan Sederhana</h2>
+              <span class="ios-tag-ai">AI · Bukan Resmi</span>
+            </div>
+            <button
+              type="button"
+              class="ios-btn-plain"
+              style="min-height: 38px; padding: 4px 10px;"
+              :disabled="explaining"
+              @click="emit('explain')"
+            >
+              <i class="bi bi-stars" aria-hidden="true" />
+              <span>{{ explaining ? 'Memproses...' : 'Perbarui' }}</span>
+            </button>
+          </div>
 
-        <div class="ma-col-half">
-          <h3 class="ma-h3">Ringkasan Kegempaan</h3>
-          <ul class="mb-0 ps-3 ma-measure">
-            <li v-for="(s, idx) in report.seismicSummary" :key="idx" class="mb-1">{{ s }}</li>
-          </ul>
-        </div>
+          <template v-if="explanation">
+            <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 4px;">
+              <span class="ios-caption fw-semibold">Apa yang terjadi?</span>
+              <p class="ios-body mb-0">
+                <template v-for="(chunk, idx) in highlightKeywords(explanation.apaYangTerjadi)" :key="idx">
+                  <mark v-if="chunk.isKeyword" class="ios-keyword-mark">{{ chunk.text }}</mark>
+                  <span v-else>{{ chunk.text }}</span>
+                </template>
+              </p>
+            </div>
 
-        <div class="ma-col-full ma-card-danger">
-          <h3 class="ma-h3" style="color: var(--ma-danger);">Potensi Bahaya Resmi</h3>
-          <p class="mb-0 fw-semibold ma-measure">{{ report.hazardPotential }}</p>
-        </div>
+            <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 4px;">
+              <span class="ios-caption fw-semibold">Apa artinya?</span>
+              <p class="ios-body mb-0">{{ explanation.apaArtinya }}</p>
+            </div>
+
+            <div class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 4px;">
+              <span class="ios-caption fw-semibold">Apa yang perlu dipahami?</span>
+              <p class="ios-body mb-0">
+                <template v-for="(chunk, idx) in highlightKeywords(explanation.apaYangPerluDipahami)" :key="idx">
+                  <mark v-if="chunk.isKeyword" class="ios-keyword-mark">{{ chunk.text }}</mark>
+                  <span v-else>{{ chunk.text }}</span>
+                </template>
+              </p>
+            </div>
+
+            <div v-if="explanation.glossary?.length" class="ios-row" style="flex-direction: column; align-items: flex-start; gap: 6px;">
+              <span class="ios-caption fw-semibold">Glosarium Istilah Teknis</span>
+              <dl class="mb-0 ios-subhead" style="color: var(--ios-label);">
+                <div v-for="g in explanation.glossary" :key="g.term" class="mb-1">
+                  <dt class="d-inline fw-bold">{{ g.term }}:</dt>
+                  <dd class="d-inline ms-1 mb-0">{{ g.meaning }}</dd>
+                </div>
+              </dl>
+            </div>
+          </template>
+
+          <div class="ios-card-foot">
+            <p class="ios-caption mb-0">
+              {{ explanation?.disclaimer || 'Penjelasan ini membantu memahami laporan resmi dan bukan pengganti informasi PVMBG.' }}
+            </p>
+          </div>
+        </section>
+
+        <MerapiSectorMap :report="report" mode="tuli" />
       </div>
-    </section>
+    </div>
   </div>
 </template>
-

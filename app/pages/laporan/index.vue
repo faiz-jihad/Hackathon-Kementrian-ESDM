@@ -11,6 +11,7 @@ const { reportList, loading, errorMessage, loadReportList, saveForOffline, expla
 const searchQuery = ref('')
 const startDate = ref('')
 const endDate = ref('')
+const showDateFilters = ref(false)
 const listDataMode = ref<'live' | 'cache' | 'simulation'>('live')
 const listFetchedAt = ref('')
 const savedFeedback = ref('')
@@ -29,154 +30,248 @@ async function applyFilter(refresh = false) {
 async function handleSave(report: OfficialMerapiReport) {
   const explanation = await explainReport(report)
   await saveForOffline(report, explanation)
-  savedFeedback.value = `Laporan ${report.reportDate} (${report.periodLabel}) berhasil disimpan ke perangkat.`
+  savedFeedback.value = `Laporan ${report.reportDate} (${report.periodLabel}) tersimpan untuk akses offline.`
 }
 
 onMounted(() => {
   applyFilter(false)
 })
+
+const featuredReport = computed(() => reportList.value[0] || null)
+const remainingReports = computed(() => reportList.value.slice(1))
 </script>
 
 <template>
   <AppShell back-to="/dashboard">
-    <section class="ma-section">
-      <h1 class="ma-h1">Laporan Aktivitas Merapi</h1>
-      <p class="ma-muted ma-measure mb-0">
-        Daftar laporan resmi Gunung Merapi dari MAGMA Indonesia, PVMBG.
-      </p>
-    </section>
+    <!-- Unified Navy Header Card for Search & Filter -->
+    <section class="ios-section" aria-label="Pencarian dan filter laporan">
+      <div class="ios-hero-navy">
+        <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
+          <span class="ios-hero-muted fw-semibold">
+            MAGMA Indonesia · PVMBG
+          </span>
+          <button
+            type="button"
+            class="ios-circle-icon-btn"
+            style="background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.22); color: #FFFFFF;"
+            :aria-expanded="showDateFilters"
+            aria-label="Tampilkan atau sembunyikan filter rentang tanggal"
+            @click="showDateFilters = !showDateFilters"
+          >
+            <i class="bi bi-sliders" aria-hidden="true" />
+          </button>
+        </div>
 
-    <section class="ma-section" aria-label="Pencarian dan filter laporan">
-      <form class="ma-card" @submit.prevent="applyFilter(false)">
-        <div class="ma-grid align-items-end">
-          <div class="ma-col-full">
-            <label for="search-reports" class="form-label fw-bold small">Cari Laporan</label>
-            <input
-              id="search-reports"
-              v-model="searchQuery"
-              type="search"
-              class="ma-input"
-              placeholder="Kata kunci (mis. guguran, Boyong, Siaga)..."
-            />
+        <h1 class="ios-large-title mb-3" style="color: #FFFFFF;">
+          Cari Laporan Aktivitas Merapi
+        </h1>
+
+        <form class="d-flex align-items-center gap-2" @submit.prevent="applyFilter(false)">
+          <label for="search-reports" class="visually-hidden">Cari kata kunci laporan</label>
+          <input
+            id="search-reports"
+            v-model="searchQuery"
+            type="search"
+            class="ios-input flex-grow-1"
+            style="background: #FFFFFF; color: #1C1C1E; border-color: transparent;"
+            placeholder="Cari guguran, Boyong, Siaga..."
+          />
+
+          <button
+            type="submit"
+            class="ios-circle-icon-btn flex-shrink-0"
+            style="width: 48px; height: 48px; background: #FFFFFF; color: #0F2942; border-color: transparent;"
+            aria-label="Terapkan pencarian laporan"
+          >
+            <i class="bi bi-arrow-right fs-5" aria-hidden="true" />
+          </button>
+        </form>
+
+        <!-- Clean Collapsible Date Filter Strip -->
+        <div
+          v-if="showDateFilters"
+          class="mt-3 pt-3"
+          style="border-top: 1px solid rgba(255, 255, 255, 0.18);"
+        >
+          <div class="ios-grid-2 mb-3">
+            <div>
+              <label for="start-date" class="small d-block mb-1" style="color: rgba(255, 255, 255, 0.9);">Dari Tanggal</label>
+              <input id="start-date" v-model="startDate" type="date" class="ios-input" style="background: #FFFFFF; color: #1C1C1E;" />
+            </div>
+            <div>
+              <label for="end-date" class="small d-block mb-1" style="color: rgba(255, 255, 255, 0.9);">Sampai Tanggal</label>
+              <input id="end-date" v-model="endDate" type="date" class="ios-input" style="background: #FFFFFF; color: #1C1C1E;" />
+            </div>
           </div>
-
-          <div class="ma-col-half">
-            <label for="start-date" class="form-label fw-bold small">Dari Tanggal</label>
-            <input
-              id="start-date"
-              v-model="startDate"
-              type="date"
-              class="ma-input"
-            />
-          </div>
-
-          <div class="ma-col-half">
-            <label for="end-date" class="form-label fw-bold small">Sampai Tanggal</label>
-            <input
-              id="end-date"
-              v-model="endDate"
-              type="date"
-              class="ma-input"
-            />
-          </div>
-
-          <div class="ma-col-full d-flex flex-wrap gap-2">
-            <button type="submit" class="ma-btn ma-btn-primary">
-              <i class="bi bi-search" aria-hidden="true" />
-              <span>Terapkan Filter</span>
-            </button>
-
+          <div class="d-flex flex-wrap gap-2">
             <button
               type="button"
-              class="ma-btn ma-btn-outline"
+              class="ios-btn"
+              style="min-height: 44px; padding: 8px 18px; background: #FFFFFF; color: #0F2942;"
+              @click="applyFilter(false)"
+            >
+              Terapkan Tanggal
+            </button>
+            <button
+              type="button"
+              class="ios-btn"
+              style="min-height: 44px; padding: 8px 18px; background: rgba(255, 255, 255, 0.16); color: #FFFFFF; border-color: rgba(255, 255, 255, 0.25);"
               @click="searchQuery = ''; startDate = ''; endDate = ''; applyFilter(false)"
             >
               Reset
             </button>
           </div>
         </div>
-      </form>
+      </div>
     </section>
 
     <div
       v-if="savedFeedback"
-      class="ma-section ma-card-mint"
+      class="ios-section ios-group-padded"
+      style="color: var(--ios-green); border-color: var(--ios-green);"
       role="status"
     >
-      {{ savedFeedback }}
+      <span class="ios-subhead fw-semibold" style="color: inherit;">
+        <i class="bi bi-check-circle-fill me-1" aria-hidden="true" />
+        {{ savedFeedback }}
+      </span>
     </div>
 
-    <div
+    <UiErrorState
       v-if="errorMessage"
-      class="ma-section ma-banner"
-      style="background: #FEF3C7; color: #78350F; border-color: #B45309;"
-      role="status"
-    >
-      {{ errorMessage }}
-    </div>
+      :message="errorMessage"
+      retry-label="Coba Lagi"
+      @retry="applyFilter(true)"
+    />
 
-    <div v-if="loading" class="ma-section ma-card text-center" role="status" aria-live="polite">
-      Memuat daftar laporan Gunung Merapi...
-    </div>
+    <UiLoadingSkeleton
+      v-if="loading"
+      variant="list"
+      :count="4"
+      label="Memuat daftar laporan Gunung Merapi..."
+    />
 
-    <div v-else-if="reportList.length === 0" class="ma-section ma-card text-center">
-      <h2 class="ma-h3">Tidak Ada Laporan yang Cocok</h2>
-      <p class="ma-muted ma-measure mx-auto mb-3">
-        Coba ubah kata kunci pencarian atau rentang tanggal laporan.
-      </p>
-      <button
-        type="button"
-        class="ma-btn ma-btn-outline"
-        @click="searchQuery = ''; startDate = ''; endDate = ''; applyFilter(false)"
-      >
-        Reset Filter
-      </button>
-    </div>
+    <UiEmptyState
+      v-else-if="reportList.length === 0"
+      icon="bi-search"
+      title="Tidak Ada Laporan yang Cocok"
+      description="Ubah kata kunci pencarian atau rentang tanggal laporan."
+      action-label="Reset Filter"
+      @action="searchQuery = ''; startDate = ''; endDate = ''; applyFilter(false)"
+    />
 
-    <section v-else class="ma-section" aria-label="Daftar kartu laporan">
-      <div class="ma-grid">
-        <article
-          v-for="item in reportList"
-          :key="item.id"
-          class="ma-card ma-col-half d-flex flex-column justify-content-between"
-          :aria-labelledby="`rep-${item.id}`"
-        >
-          <div>
-            <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+    <template v-else>
+      <div class="bento-grid ios-section">
+        <!-- Featured Primary Report Card -->
+        <section v-if="featuredReport" class="bento-span-12" aria-label="Laporan terbaru utama">
+          <article class="ios-group" :aria-labelledby="`rep-${featuredReport.id}`">
+            <div class="ios-card-head">
               <div>
-                <span class="small fw-bold ma-muted">{{ item.sourceAttribution }}</span>
-                <h2 :id="`rep-${item.id}`" class="ma-h3 mb-1">
-                  {{ item.volcanoName }} — {{ item.reportDate }}
+                <span class="ios-caption fw-semibold d-block">Laporan Terbaru</span>
+                <h2 :id="`rep-${featuredReport.id}`" class="ios-title-2 mb-0">
+                  {{ featuredReport.reportDate }} · {{ featuredReport.periodLabel }}
                 </h2>
-                <p class="small ma-muted mb-0">{{ item.publishedAtWib }}</p>
               </div>
-              <StatusBadge :level="item.activityLevel" :status-label="item.activityStatus" />
+              <StatusBadge :level="featuredReport.activityLevel" :status-label="featuredReport.activityStatus" />
             </div>
 
-            <p class="ma-measure mb-3">
+            <div class="ios-card-body">
+              <p class="ios-caption mb-2">{{ featuredReport.publishedAtWib }}</p>
+              <p class="ios-body mb-0">
+                {{ featuredReport.visualOther || featuredReport.visualSummary }}
+              </p>
+            </div>
+
+            <div class="ios-card-foot d-flex align-items-center justify-content-between gap-2">
+              <button
+                type="button"
+                class="ios-btn-plain"
+                style="padding-left: 0;"
+                :aria-label="`Simpan laporan ${featuredReport.reportDate} untuk akses offline`"
+                @click="handleSave(featuredReport)"
+              >
+                <i class="bi bi-bookmark-plus" aria-hidden="true" />
+                <span>Simpan Offline</span>
+              </button>
+
+              <NuxtLink
+                :to="`/laporan/${featuredReport.id}`"
+                class="ios-arrow-circle"
+                :aria-label="`Buka detail laporan ${featuredReport.reportDate}`"
+              >
+                <i class="bi bi-arrow-right fs-5" aria-hidden="true" />
+              </NuxtLink>
+            </div>
+          </article>
+        </section>
+
+        <!-- Uniform 2-Column Report Cards -->
+        <article
+          v-for="item in remainingReports"
+          :key="item.id"
+          class="bento-span-6 ios-group h-100"
+          :aria-labelledby="`rep-${item.id}`"
+        >
+          <div class="ios-card-head">
+            <div>
+              <h2 :id="`rep-${item.id}`" class="ios-headline mb-0">
+                {{ item.reportDate }} · {{ item.periodLabel }}
+              </h2>
+              <span class="ios-caption">{{ item.publishedAtWib }}</span>
+            </div>
+            <StatusBadge :level="item.activityLevel" :status-label="item.activityStatus" />
+          </div>
+
+          <div class="ios-card-body">
+            <p class="ios-subhead mb-0" style="color: var(--ios-label);">
               {{ item.visualOther || item.visualSummary }}
             </p>
           </div>
 
-          <div class="d-flex flex-wrap gap-2">
-            <NuxtLink :to="`/laporan/${item.id}`" class="ma-btn ma-btn-primary">
-              <span>Buka Detail</span>
-              <i class="bi bi-arrow-right" aria-hidden="true" />
-            </NuxtLink>
-
+          <div class="ios-card-foot d-flex align-items-center justify-content-between gap-2">
             <button
               type="button"
-              class="ma-btn ma-btn-outline"
+              class="ios-btn-plain"
+              style="padding-left: 0;"
               :aria-label="`Simpan laporan ${item.reportDate} untuk akses offline`"
               @click="handleSave(item)"
             >
               <i class="bi bi-bookmark-plus" aria-hidden="true" />
               <span>Simpan</span>
             </button>
+
+            <NuxtLink
+              :to="`/laporan/${item.id}`"
+              class="ios-arrow-circle"
+              :aria-label="`Buka detail laporan ${item.reportDate}`"
+            >
+              <i class="bi bi-arrow-right fs-5" aria-hidden="true" />
+            </NuxtLink>
           </div>
         </article>
       </div>
-    </section>
+
+      <!-- Unified Bottom Guidance Banner -->
+      <section class="ios-section" aria-label="Bantuan istilah dan status">
+        <NuxtLink
+          to="/bantuan"
+          class="ios-group-padded d-flex align-items-center justify-content-between gap-3 text-decoration-none"
+          style="background: var(--ios-ice); border-color: rgba(15, 41, 66, 0.14);"
+        >
+          <div>
+            <span class="ios-headline d-block mb-1" style="color: var(--ios-navy);">
+              Pahami Istilah &amp; Status Merapi
+            </span>
+            <span class="ios-subhead" style="color: var(--ios-label);">
+              Tanyakan langsung arti status atau rekomendasi resmi PVMBG.
+            </span>
+          </div>
+          <span class="ios-arrow-circle flex-shrink-0" style="background: var(--ios-surface);" aria-hidden="true">
+            <i class="bi bi-arrow-right fs-5" />
+          </span>
+        </NuxtLink>
+      </section>
+    </template>
 
     <SourceAttribution
       :fetched-at="listFetchedAt"

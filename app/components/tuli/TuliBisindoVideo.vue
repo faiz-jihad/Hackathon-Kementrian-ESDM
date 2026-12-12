@@ -168,144 +168,134 @@ onBeforeUnmount(() => {
   <!-- Priority 1: Verified Human Interpreter Video When Available -->
   <section
     v-if="hasVerifiedVideo && bisindo"
-    class="ma-section ma-card"
+    class="ios-group"
     :aria-labelledby="headingId"
   >
-    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-      <div>
-        <h2 :id="headingId" class="ma-h2 mb-1">
-          Penjelasan Aktivitas Merapi
-        </h2>
-        <p class="small ma-muted mb-0">
-          Penjelasan dalam Bahasa Isyarat Indonesia
-        </p>
-      </div>
-
-      <span class="ma-badge ma-badge-gold">
-        <i class="bi bi-person-check-fill" aria-hidden="true" />
-        <span>BISINDO Terverifikasi</span>
+    <div class="ios-card-head">
+      <h2 :id="headingId" class="ios-headline mb-0">
+        Bahasa Isyarat BISINDO
+      </h2>
+      <span class="ios-caption fw-semibold" style="color: var(--ios-green);">
+        <i class="bi bi-person-check-fill me-1" aria-hidden="true" />
+        Terverifikasi
       </span>
     </div>
 
-    <div ref="playerContainerRef" class="ma-bisindo-player-shell">
-      <div
-        class="ma-bisindo-stage"
-        aria-label="Pemutar video juru bahasa BISINDO 16 banding 9"
-      >
-        <video
-          ref="videoRef"
-          class="ma-bisindo-video"
-          :src="bisindo.videoUrl"
-          :poster="bisindo.posterUrl || undefined"
-          playsinline
-          preload="metadata"
-          aria-label="Video juru bahasa BISINDO manusia dari pinggang ke atas"
-          @loadedmetadata="onVideoLoadedMetadata"
-          @timeupdate="onVideoTimeUpdate"
-          @play="isPlaying = true"
-          @pause="isPlaying = false"
-          @ended="isPlaying = false"
-          @error="onVideoError"
+    <div class="ios-card-body">
+      <div ref="playerContainerRef" class="ios-media-shell d-flex flex-column gap-3">
+        <div
+          class="ios-media-stage"
+          aria-label="Pemutar video juru bahasa BISINDO 16 banding 9"
         >
-          <track
-            v-if="bisindo.captionsVttUrl"
-            kind="captions"
-            srclang="id"
-            label="Bahasa Indonesia"
-            :src="bisindo.captionsVttUrl"
-          />
-        </video>
-      </div>
+          <video
+            ref="videoRef"
+            class="w-100 h-100 d-block"
+            style="object-fit: contain; object-position: center bottom;"
+            :src="bisindo.videoUrl"
+            :poster="bisindo.posterUrl || undefined"
+            playsinline
+            preload="metadata"
+            aria-label="Video juru bahasa BISINDO manusia dari pinggang ke atas"
+            @loadedmetadata="onVideoLoadedMetadata"
+            @timeupdate="onVideoTimeUpdate"
+            @play="isPlaying = true"
+            @pause="isPlaying = false"
+            @ended="isPlaying = false"
+            @error="onVideoError"
+          >
+            <track
+              v-if="bisindo.captionsVttUrl"
+              kind="captions"
+              srclang="id"
+              label="Bahasa Indonesia"
+              :src="bisindo.captionsVttUrl"
+            />
+          </video>
+        </div>
 
-      <p class="small ma-muted mb-0">
-        <i class="bi bi-person-bounding-box me-1" aria-hidden="true" />
-        Juru Bahasa: <strong>{{ bisindo.interpreterName }}</strong>
-        ({{ bisindo.framingNote || 'Pinggang ke atas · tangan & ekspresi jelas' }})
-      </p>
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div class="d-flex align-items-center gap-2 flex-grow-1">
+            <button
+              type="button"
+              class="ios-btn ios-btn-primary flex-grow-1"
+              style="max-width: 280px;"
+              :aria-label="isPlaying ? 'Jeda video BISINDO' : 'Putar video BISINDO'"
+              @click="handleTogglePlayPause"
+            >
+              <i
+                class="bi fs-5"
+                :class="isPlaying ? 'bi-pause-fill' : 'bi-play-fill'"
+                aria-hidden="true"
+              />
+              <span>{{ isPlaying ? 'Jeda Video' : 'Putar Video BISINDO' }}</span>
+            </button>
 
-      <div class="ma-bisindo-controls" role="group" aria-label="Kontrol pemutar video BISINDO">
-        <button
-          type="button"
-          class="ma-btn ma-btn-primary ma-bisindo-play-btn"
-          :aria-label="isPlaying ? 'Jeda video BISINDO' : 'Putar video BISINDO'"
-          @click="handleTogglePlayPause"
-        >
-          <i
-            class="bi fs-5"
-            :class="isPlaying ? 'bi-pause-fill' : 'bi-play-fill'"
-            aria-hidden="true"
-          />
-          <span>{{ isPlaying ? 'Jeda Video' : 'Putar Video BISINDO' }}</span>
-        </button>
+            <span class="ios-caption ios-tabular fw-semibold px-2" aria-label="Durasi pemutaran video">
+              {{
+                durationSeconds > 0
+                  ? `${formatTime(currentSeconds)} / ${formatTime(durationSeconds)}`
+                  : '00:00'
+              }}
+            </span>
+          </div>
 
-        <span
-          class="ma-bisindo-duration-pill"
-          aria-label="Durasi pemutaran video"
-        >
-          <i class="bi bi-clock" aria-hidden="true" />
-          <span>
-            {{
-              durationSeconds > 0
-                ? `${formatTime(currentSeconds)} / ${formatTime(durationSeconds)}`
-                : '00:00'
-            }}
-          </span>
-        </span>
+          <button
+            type="button"
+            class="ios-btn ios-btn-secondary"
+            :aria-pressed="isFullscreen"
+            :aria-label="isFullscreen ? 'Keluar layar penuh' : 'Layar penuh'"
+            @click="handleFullscreen"
+          >
+            <i
+              class="bi fs-5"
+              :class="isFullscreen ? 'bi-fullscreen-exit' : 'bi-fullscreen'"
+              aria-hidden="true"
+            />
+          </button>
+        </div>
 
-        <button
-          type="button"
-          class="ma-btn ma-btn-outline"
-          :aria-pressed="isFullscreen"
-          :aria-label="isFullscreen ? 'Keluar layar penuh' : 'Layar penuh'"
-          @click="handleFullscreen"
-        >
-          <i
-            class="bi fs-5"
-            :class="isFullscreen ? 'bi-fullscreen-exit' : 'bi-fullscreen'"
-            aria-hidden="true"
-          />
-          <span>{{ isFullscreen ? 'Keluar' : 'Layar Penuh' }}</span>
-        </button>
-      </div>
-
-      <div v-if="playerMessage" class="ma-banner small fw-semibold" role="status">
-        {{ playerMessage }}
-      </div>
-
-      <div
-        v-if="settings.captionsEnabled"
-        class="ma-bisindo-subtitle-box"
-        role="region"
-        aria-label="Takarir Bahasa Indonesia"
-        aria-live="polite"
-      >
-        <p class="small fw-bold mb-1" style="color: #FDE68A;">
-          Takarir Bahasa Indonesia
+        <p class="ios-caption mb-0">
+          Juru Bahasa: <strong>{{ bisindo.interpreterName }}</strong>
+          ({{ bisindo.framingNote || 'Pinggang ke atas · tangan & ekspresi jelas' }})
         </p>
-        <p class="mb-0 ma-measure" style="font-size: 1.05rem; line-height: 1.55;">
-          {{ activeSubtitleText }}
-        </p>
+
+        <div v-if="playerMessage" class="ios-banner-warn small" role="status">
+          {{ playerMessage }}
+        </div>
+
+        <div
+          v-if="settings.captionsEnabled"
+          class="ios-caption-bar"
+          role="region"
+          aria-label="Takarir Bahasa Indonesia"
+          aria-live="polite"
+        >
+          <p class="ios-caption fw-bold mb-1" style="color: #FFD60A;">
+            Takarir Bahasa Indonesia
+          </p>
+          <p class="mb-0 ios-body" style="color: #FFFFFF; font-size: 1rem;">
+            {{ activeSubtitleText }}
+          </p>
+        </div>
       </div>
+
+      <template v-if="showSummaryCard">
+        <div class="mt-3 pt-3" style="border-top: 1px solid var(--ios-separator);">
+          <h3 class="ios-headline mb-2">Inti Informasi</h3>
+          <ul class="mb-0 ps-3 ios-body">
+            <li v-for="(pt, idx) in summaryPoints" :key="idx" class="mb-1">
+              {{ pt }}
+            </li>
+          </ul>
+        </div>
+        <p class="ios-caption mt-2 mb-0">
+          Terbit: {{ report.publishedAtWib }} · {{ report.sourceAttribution }}
+        </p>
+      </template>
     </div>
-
-    <template v-if="showSummaryCard">
-      <div class="ma-card-mint mt-3">
-        <h3 class="ma-h3 mb-2">Inti Informasi</h3>
-        <ul class="mb-0 ps-3 ma-measure">
-          <li v-for="(pt, idx) in summaryPoints" :key="idx" class="mb-1 fw-semibold">
-            {{ pt }}
-          </li>
-        </ul>
-      </div>
-
-      <div class="mt-3 pt-2 border-top d-flex flex-wrap justify-content-between align-items-center gap-2 small ma-muted">
-        <span><strong>Terbit:</strong> {{ report.publishedAtWib }}</span>
-        <span><strong>Sumber:</strong> {{ report.sourceAttribution }}</span>
-      </div>
-    </template>
   </section>
 
-  <!-- Priority 2: Open-Source 3D BISINDO Avatar Module (Strict Honest Validation State) -->
+  <!-- Priority 2: Open-Source 3D BISINDO Avatar Module -->
   <TuliBisindoAvatar3D
     v-else
     :report="report"

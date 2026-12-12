@@ -51,22 +51,16 @@ function submitQuestionText(text: string) {
 </script>
 
 <template>
-  <section class="ma-section ma-card" aria-labelledby="tuli-voice-heading">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-      <div>
-        <h2 id="tuli-voice-heading" class="ma-h3 mb-0">
-          Tanya Cepat Merapi (Opsional)
-        </h2>
-        <p class="small ma-muted mb-0">
-          Ketik, pilih pertanyaan, atau gunakan suara untuk melihat jawaban teks.
-        </p>
-      </div>
+  <section class="ios-group" aria-labelledby="tuli-voice-heading">
+    <div class="ios-card-head">
+      <h2 id="tuli-voice-heading" class="ios-headline mb-0">
+        Tanya Cepat (Teks atau Suara)
+      </h2>
 
-      <!-- Smaller Optional Mic Button (Never Required) -->
       <button
         type="button"
-        class="ma-mic-compact"
-        :class="{ 'is-listening': state === 'listening' }"
+        class="ios-btn-plain"
+        style="min-height: 36px; padding: 4px 10px;"
         :aria-pressed="state === 'listening'"
         :aria-label="
           state === 'listening'
@@ -77,105 +71,98 @@ function submitQuestionText(text: string) {
       >
         <i
           class="bi"
-          :class="state === 'listening' ? 'bi-stop-fill' : 'bi-mic-fill'"
+          :class="state === 'listening' ? 'bi-stop-circle-fill' : 'bi-mic-fill'"
+          :style="{ color: state === 'listening' ? 'var(--ios-red)' : 'var(--ios-green)' }"
           aria-hidden="true"
         />
-        <span>{{ state === 'listening' ? 'Hentikan' : 'Suara (Opsional)' }}</span>
+        <span>{{ state === 'listening' ? 'Hentikan' : 'Gunakan Suara' }}</span>
       </button>
     </div>
 
-    <!-- Clear Visual Recording Indicator (Never Sound or Animation Alone) -->
-    <div
-      v-if="state === 'listening' || state === 'processing'"
-      class="ma-banner mb-3"
-      style="background: #FEF3C7; color: #78350F; border-color: #B45309;"
-      role="status"
-      aria-live="polite"
-    >
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <span class="fw-bold">
+    <div class="p-4">
+      <div
+        v-if="state === 'listening' || state === 'processing'"
+        class="ios-banner-warn mb-3"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="small fw-semibold">
           <i class="bi bi-record-circle-fill me-1" aria-hidden="true" />
           {{ stateLabel }}
         </span>
         <button
           type="button"
-          class="ma-btn ma-btn-outline"
+          class="ios-btn-plain"
+          style="min-height: 36px; padding: 4px 10px;"
           @click="cancelAssistant"
         >
-          <span>Batalkan</span>
+          Batalkan
         </button>
       </div>
-      <p v-if="recognizedText" class="mb-0 mt-2 fw-semibold">
-        Teks Terdeteksi: "{{ recognizedText }}"
-      </p>
-    </div>
 
-    <!-- Text Fallback Input (Primary or Alternative to Voice) -->
-    <form
-      class="d-flex flex-wrap gap-2 mb-2"
-      @submit.prevent="submitQuestionText(typedQuestion)"
-    >
-      <label for="tuli-question-input" class="visually-hidden">
-        Ketik pertanyaan tentang Gunung Merapi
-      </label>
-      <input
-        id="tuli-question-input"
-        v-model="typedQuestion"
-        type="text"
-        class="ma-input flex-grow-1"
-        style="min-width: 180px; width: auto;"
-        placeholder="Tulis pertanyaan, misal: Apa rekomendasi resmi?"
-      />
-      <button type="submit" class="ma-btn ma-btn-primary">
-        <i class="bi bi-search" aria-hidden="true" />
-        <span>Lihat Jawaban</span>
-      </button>
-    </form>
-
-    <!-- Quick Sample Question Chips -->
-    <div v-if="!answer" class="d-flex flex-wrap gap-2">
-      <button
-        v-for="cmd in sampleCommands.slice(0, 3)"
-        :key="cmd"
-        type="button"
-        class="ma-pill-link"
-        @click="submitQuestionText(cmd)"
+      <form
+        class="d-flex flex-wrap gap-2 mb-3"
+        @submit.prevent="submitQuestionText(typedQuestion)"
       >
-        <span>{{ cmd }}</span>
-      </button>
-    </div>
+        <label for="tuli-question-input" class="visually-hidden">
+          Ketik pertanyaan tentang Gunung Merapi
+        </label>
+        <input
+          id="tuli-question-input"
+          v-model="typedQuestion"
+          type="text"
+          class="ios-input flex-grow-1"
+          style="min-width: 180px; width: auto;"
+          placeholder="Tanya kondisi atau rekomendasi Merapi..."
+        />
+        <button type="submit" class="ios-btn ios-btn-primary">
+          <span>Tanya</span>
+        </button>
+      </form>
 
-    <div
-      v-if="errorMessage"
-      class="ma-banner mt-3"
-      style="background: #FEF2F2; color: #991B1B; border-color: #B42318;"
-      role="alert"
-    >
-      {{ errorMessage }}
-    </div>
-
-    <!-- Visual Text Answer Card (Zero Auto-Play Audio) -->
-    <div v-if="answer" class="ma-card-mint mt-3" aria-live="polite">
-      <p v-if="recognizedText" class="small ma-muted mb-1">
-        <strong>Pertanyaan:</strong> "{{ recognizedText }}"
-      </p>
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-        <h3 class="ma-h3 mb-0">{{ answer.title }}</h3>
-        <span class="ma-badge">{{ answer.officialStatus }}</span>
+      <div v-if="!answer" class="d-flex flex-wrap gap-2">
+        <button
+          v-for="cmd in sampleCommands.slice(0, 3)"
+          :key="cmd"
+          type="button"
+          class="ios-btn ios-btn-secondary"
+          style="min-height: 44px; padding: 8px 14px; font-size: 0.875rem;"
+          @click="submitQuestionText(cmd)"
+        >
+          {{ cmd }}
+        </button>
       </div>
-      <p class="ma-measure mb-2">{{ answer.answerText }}</p>
-      <p class="small ma-muted mb-3">
-        {{ answer.sourceLabel }} · {{ answer.dataFreshnessNote }}
-      </p>
-      <button
-        type="button"
-        class="ma-btn ma-btn-outline"
-        @click="resetForNewQuestion"
+
+      <div v-if="errorMessage" class="ios-banner-alert mt-3" role="alert">
+        <span class="small fw-medium">{{ errorMessage }}</span>
+      </div>
+
+      <div
+        v-if="answer"
+        class="mt-3 pt-3"
+        style="border-top: 1px solid var(--ios-separator);"
+        aria-live="polite"
       >
-        <i class="bi bi-arrow-counterclockwise" aria-hidden="true" />
-        <span>Tanya Lagi</span>
-      </button>
+        <p v-if="recognizedText" class="ios-caption mb-1">
+          Pertanyaan: "{{ recognizedText }}"
+        </p>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+          <h3 class="ios-headline mb-0">{{ answer.title }}</h3>
+          <span class="ios-caption fw-semibold">{{ answer.officialStatus }}</span>
+        </div>
+        <p class="ios-body mb-2">{{ answer.answerText }}</p>
+        <p class="ios-caption mb-2">
+          {{ answer.sourceLabel }} · {{ answer.dataFreshnessNote }}
+        </p>
+        <button
+          type="button"
+          class="ios-btn-plain"
+          @click="resetForNewQuestion"
+        >
+          <i class="bi bi-arrow-counterclockwise" aria-hidden="true" />
+          <span>Ajukan Pertanyaan Lain</span>
+        </button>
+      </div>
     </div>
   </section>
 </template>
-

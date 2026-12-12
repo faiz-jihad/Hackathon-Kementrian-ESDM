@@ -417,3 +417,61 @@ test('14. Semantic interpreter focuses on latest report data and adapts when new
   assert.equal(seq2.report_id, 'MER-202612111200')
   assert.ok(seq2.fallback_concepts.some((f) => f.concept_id === 'ALERT_LEVEL_WASPADA'))
 })
+
+test('15. Finger handshape presets match live data counts/levels and rebuild cleanly for new reports', async () => {
+  // Status levels map to exact numeric finger presets
+  assert.equal(avatarUtilMod.resolveConceptPosePreset('ALERT_LEVEL_NORMAL').rightHandshape, 'thumbs_normal')
+  assert.equal(avatarUtilMod.resolveConceptPosePreset('ALERT_LEVEL_WASPADA').rightHandshape, 'two_waspada')
+  assert.equal(avatarUtilMod.resolveConceptPosePreset('ALERT_LEVEL_SIAGA').rightHandshape, 'three_siaga')
+  assert.equal(avatarUtilMod.resolveConceptPosePreset('ALERT_LEVEL_AWAS').rightHandshape, 'alert_stop')
+
+  // Volcanic activity dynamically matches observed data content (calm vs 3x lava vs awan panas)
+  assert.equal(
+    avatarUtilMod.resolveConceptPosePreset('VOLCANIC_ACTIVITY', 'Asap kawah nihil dan cuaca cerah.').rightHandshape,
+    'flat_calm'
+  )
+  assert.equal(
+    avatarUtilMod.resolveConceptPosePreset('VOLCANIC_ACTIVITY', 'Teramati 3 kali guguran lava sejauh 1.700 meter.').rightHandshape,
+    'three_siaga'
+  )
+  assert.equal(
+    avatarUtilMod.resolveConceptPosePreset('VOLCANIC_ACTIVITY', 'Teramati 1 kali awan panas guguran 1.500 meter.').rightHandshape,
+    'open_five'
+  )
+  assert.equal(
+    avatarUtilMod.resolveConceptPosePreset('OFFICIAL_RECOMMENDATION', 'Masyarakat agar tidak melakukan kegiatan apapun di daerah potensi bahaya.').leftHandshape,
+    'alert_stop'
+  )
+
+  // Verify body.glb builds clean finger tracks across consecutive data updates
+  const buf = fs.readFileSync(path.resolve(process.cwd(), 'public/models/humanforge/body.glb'))
+  const gltf = await new GLTFLoader().parseAsync(
+    buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+    ''
+  )
+  gltf.scene.updateMatrixWorld(true)
+  let bodyMesh = null
+  gltf.scene.traverse((obj) => {
+    if (obj.isSkinnedMesh && !bodyMesh) bodyMesh = obj
+  })
+
+  for (const [conceptId, meaning] of [
+    ['ALERT_LEVEL_SIAGA', 'Level III (Siaga)'],
+    ['VOLCANIC_ACTIVITY', 'Teramati 3 kali guguran lava.'],
+    ['ALERT_LEVEL_WASPADA', 'Level II (Waspada)'],
+    ['VOLCANIC_ACTIVITY', 'Asap kawah nihil.'],
+  ]) {
+    const pose = avatarUtilMod.resolveConceptPosePreset(conceptId, meaning)
+    const clip = avatarUtilMod.buildAnatomicalPoseClip(bodyMesh.skeleton, {
+      label: conceptId,
+      leftHandshape: pose.leftHandshape,
+      rightHandshape: pose.rightHandshape,
+      palmForward: pose.palmForward,
+      duration: 2.5,
+    })
+    assert.ok(clip && clip.tracks.length >= 35)
+    for (const track of clip.tracks) {
+      assert.ok(track.values.every((v) => Number.isFinite(v)))
+    }
+  }
+})

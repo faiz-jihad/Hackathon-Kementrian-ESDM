@@ -15,26 +15,29 @@ const explanation = computed(() => latestBundle.value?.explanation || null)
 
 <template>
   <AppShell back-to="/dashboard">
-    <div class="ma-netra-stream">
-      <section class="ma-section">
-        <h1 class="ma-h1 mb-1">Tanya Asisten Merapi</h1>
-        <p class="ma-muted ma-measure mb-0">
-          Halo, saya siap membantu memahami informasi Merapi. Tekan tombol mikrofon untuk bertanya dengan suara.
-        </p>
-      </section>
+    <div class="netra-shell-wide">
+      <div class="ios-stream-narrow">
+        <section class="ios-section ios-hero">
+          <h1 class="ios-large-title mb-1">Tanya Merapi</h1>
+          <p class="ios-subhead mb-0">
+            Ketuk tombol mikrofon biru di bawah untuk bertanya mengenai status atau rekomendasi Merapi.
+          </p>
+        </section>
 
-      <div v-if="loading && !report" class="ma-section ma-card text-center" role="status" aria-live="polite">
-        <p class="fw-bold mb-0">Menyiapkan data laporan Gunung Merapi...</p>
+        <UiLoadingSkeleton
+          v-if="loading && !report"
+          variant="compact"
+          label="Menyiapkan data laporan Gunung Merapi..."
+        />
+
+        <NetraVoiceAssistant
+          v-else-if="report"
+          :report="report"
+          :explanation="explanation"
+          :data-mode="latestBundle?.dataMode || 'simulation'"
+          :fetched-at="latestBundle?.fetchedAt"
+        />
       </div>
-
-      <NetraVoiceAssistant
-        v-else-if="report"
-        :report="report"
-        :explanation="explanation"
-        :data-mode="latestBundle?.dataMode || 'simulation'"
-        :fetched-at="latestBundle?.fetchedAt"
-      />
     </div>
   </AppShell>
 </template>
-
