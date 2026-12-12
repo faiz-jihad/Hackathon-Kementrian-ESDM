@@ -25,7 +25,9 @@ export default defineEventHandler(async (event) => {
   }
 
   const config = useRuntimeConfig(event)
-  const baseUrl = String(config.magmaApiBaseUrl || 'https://vsi.esdm.go.id/data/api')
+  const baseUrl =
+    process.env.MAGMA_API_BASE_URL ||
+    String(config.magmaApiBaseUrl || 'https://vsi.esdm.go.id/data/api')
 
   try {
     const tile = await getWmsTile({ baseUrl, layer, x, y })

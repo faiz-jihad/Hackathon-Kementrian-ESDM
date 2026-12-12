@@ -88,16 +88,16 @@ test('upsertEnvFile deduplicates keys and preserves CRLF, comments, and unrelate
   const initial = [
     '# header',
     'EXISTING_KEY=keep',
-    'NUXT_MAGMA_API_TOKEN=first-old',
-    'export NUXT_MAGMA_API_TOKEN=second-shadow',
+    'MAGMA_API_TOKEN=first-old',
+    'export MAGMA_API_TOKEN=second-shadow',
     ''
   ].join('\r\n')
 
   try {
     await writeFile(envPath, initial, 'utf8')
     await upsertEnvFile(envPath, initial, {
-      NUXT_MAGMA_API_TOKEN: 'new-token',
-      NUXT_MAGMA_API_TOKEN_EXPIRES_AT: '2028-04-09 00:00:00'
+      MAGMA_API_TOKEN: 'new-token',
+      MAGMA_API_TOKEN_EXPIRES_AT: '2028-04-09 00:00:00'
     })
 
     const next = await readFile(envPath, 'utf8')
@@ -106,12 +106,12 @@ test('upsertEnvFile deduplicates keys and preserves CRLF, comments, and unrelate
       [
         '# header',
         'EXISTING_KEY=keep',
-        'NUXT_MAGMA_API_TOKEN=new-token',
-        'NUXT_MAGMA_API_TOKEN_EXPIRES_AT="2028-04-09 00:00:00"',
+        'MAGMA_API_TOKEN=new-token',
+        'MAGMA_API_TOKEN_EXPIRES_AT="2028-04-09 00:00:00"',
         ''
       ].join('\r\n')
     )
-    assert.equal(parseEnvContent(next).NUXT_MAGMA_API_TOKEN, 'new-token')
+    assert.equal(parseEnvContent(next).MAGMA_API_TOKEN, 'new-token')
   } finally {
     await rm(tempDir, { recursive: true, force: true })
   }
@@ -147,7 +147,7 @@ test('runMagmaGetToken end-to-end flow handles login, idempotency, --check, --fo
     let fetchCalls = 0
     await writeFile(
       envPath,
-      `NUXT_MAGMA_API_BASE_URL=${baseUrl}\nMAGMA_APP_ID=bad-uuid\nMAGMA_SECRET_KEY=${SECRET_KEY}\n`,
+      `MAGMA_API_BASE_URL=${baseUrl}\nMAGMA_APP_ID=bad-uuid\nMAGMA_SECRET_KEY=${SECRET_KEY}\n`,
       'utf8'
     )
     let res = await runCli({
@@ -162,7 +162,7 @@ test('runMagmaGetToken end-to-end flow handles login, idempotency, --check, --fo
     // 2. Successful login persists token & masks secret/token from logs
     await writeFile(
       envPath,
-      `# comment\r\nEXISTING=1\r\nNUXT_MAGMA_API_BASE_URL=${baseUrl}\r\nMAGMA_APP_ID=${VALID_UUID}\r\nMAGMA_SECRET_KEY=${SECRET_KEY}\r\n`,
+      `# comment\r\nEXISTING=1\r\nMAGMA_API_BASE_URL=${baseUrl}\r\nMAGMA_APP_ID=${VALID_UUID}\r\nMAGMA_SECRET_KEY=${SECRET_KEY}\r\n`,
       'utf8'
     )
     let capturedRequest = null
@@ -188,8 +188,8 @@ test('runMagmaGetToken end-to-end flow handles login, idempotency, --check, --fo
     assert.ok(res.stdout.includes('***1234'))
 
     const savedAfterLogin = await readFile(envPath, 'utf8')
-    assert.ok(savedAfterLogin.includes('NUXT_MAGMA_API_TOKEN=mock-bearer-token-abcdef1234\r\n'))
-    assert.ok(savedAfterLogin.includes('NUXT_MAGMA_API_TOKEN_EXPIRES_AT="2028-04-09 00:00:00"\r\n'))
+    assert.ok(savedAfterLogin.includes('MAGMA_API_TOKEN=mock-bearer-token-abcdef1234\r\n'))
+    assert.ok(savedAfterLogin.includes('MAGMA_API_TOKEN_EXPIRES_AT="2028-04-09 00:00:00"\r\n'))
 
     // 3. Second run without --force skips fetch
     res = await runCli({
@@ -228,7 +228,7 @@ test('runMagmaGetToken end-to-end flow handles login, idempotency, --check, --fo
     assert.equal(res.code, 0)
     assert.equal(fetchCalls, 2)
     const savedAfterForce = await readFile(envPath, 'utf8')
-    assert.ok(savedAfterForce.includes('NUXT_MAGMA_API_TOKEN=mock-bearer-token-rotated9999\r\n'))
+    assert.ok(savedAfterForce.includes('MAGMA_API_TOKEN=mock-bearer-token-rotated9999\r\n'))
 
     // 6. 302 redirect fails without modifying .env
     res = await runCli({
@@ -278,7 +278,7 @@ test('runMagmaGetToken end-to-end flow handles login, idempotency, --check, --fo
       argv: ['--force'],
       fetchImpl: async () =>
         createJsonResponse(200, {
-          token: 'abc\nNUXT_MAGMA_API_BASE_URL=https://evil.example',
+          token: 'abc\nMAGMA_API_BASE_URL=https://evil.example',
           expired_at: '2028-04-10 00:00:00'
         })
     })
@@ -304,12 +304,12 @@ test('runMagmaGetToken end-to-end flow handles login, idempotency, --check, --fo
     // 11. Token in .env without expiry in .env ignores process.env expiry and skips fetch
     await writeFile(
       envPath,
-      `NUXT_MAGMA_API_BASE_URL=${baseUrl}\nMAGMA_APP_ID=${VALID_UUID}\nMAGMA_SECRET_KEY=${SECRET_KEY}\nNUXT_MAGMA_API_TOKEN=orphan-token\n`,
+      `MAGMA_API_BASE_URL=${baseUrl}\nMAGMA_APP_ID=${VALID_UUID}\nMAGMA_SECRET_KEY=${SECRET_KEY}\nMAGMA_API_TOKEN=orphan-token\n`,
       'utf8'
     )
     const callsBeforeOrphan = fetchCalls
     res = await runCli({
-      env: { NUXT_MAGMA_API_TOKEN_EXPIRES_AT: '2028-04-10 00:00:00' },
+      env: { MAGMA_API_TOKEN_EXPIRES_AT: '2028-04-10 00:00:00' },
       fetchImpl: async () => {
         fetchCalls += 1
         return createJsonResponse(200, {})

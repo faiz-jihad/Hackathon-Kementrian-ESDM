@@ -23,9 +23,12 @@ export default defineEventHandler(async (event): Promise<MerapiReportApiResponse
   let official
   try {
     official = await fetchLatestMerapiFromMagma({
-      baseUrl: String(config.magmaApiBaseUrl || 'https://vsi.esdm.go.id/data/api'),
-      token: String(config.magmaApiToken || ''),
-      tokenExpiresAt: String(config.magmaApiTokenExpiresAt || ''),
+      baseUrl:
+        process.env.MAGMA_API_BASE_URL ||
+        String(config.magmaApiBaseUrl || 'https://vsi.esdm.go.id/data/api'),
+      token: process.env.MAGMA_API_TOKEN || String(config.magmaApiToken || ''),
+      tokenExpiresAt:
+        process.env.MAGMA_API_TOKEN_EXPIRES_AT || String(config.magmaApiTokenExpiresAt || ''),
       forceRefresh
     })
   } catch (err) {

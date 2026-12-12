@@ -17,7 +17,7 @@ export function printUsage(logFn = console.log) {
   logFn(`Penggunaan: npm run magma:gettoken [-- [opsi]]
 
 Opsi:
-  --check       Periksa status NUXT_MAGMA_API_TOKEN di .env tanpa memanggil API
+  --check       Periksa status MAGMA_API_TOKEN di .env tanpa memanggil API
   --force       Paksa login ulang dan perbarui token di .env
   -h, --help    Tampilkan bantuan ini`)
 }
@@ -294,18 +294,18 @@ export function validateBaseUrl(rawBaseUrl) {
   try {
     parsed = new URL(cleaned)
   } catch {
-    throw new Error('NUXT_MAGMA_API_BASE_URL bukan URL yang valid.')
+    throw new Error('MAGMA_API_BASE_URL bukan URL yang valid.')
   }
 
   if (parsed.search || parsed.hash) {
-    throw new Error('NUXT_MAGMA_API_BASE_URL tidak boleh berisi query string atau fragment.')
+    throw new Error('MAGMA_API_BASE_URL tidak boleh berisi query string atau fragment.')
   }
 
   const isHttps = parsed.protocol === 'https:'
   const isLoopbackHttp = parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())
 
   if (!isHttps && !isLoopbackHttp) {
-    throw new Error('NUXT_MAGMA_API_BASE_URL harus menggunakan https (http hanya diizinkan untuk localhost/loopback).')
+    throw new Error('MAGMA_API_BASE_URL harus menggunakan https (http hanya diizinkan untuk localhost/loopback).')
   }
 
   return cleaned
@@ -337,13 +337,13 @@ export function handleCheckCommand(
   { now = () => Date.now(), stdout = console.log, stderr = console.error } = {}
 ) {
   if (!existingToken) {
-    stderr('NUXT_MAGMA_API_TOKEN belum tersedia di .env.')
+    stderr('MAGMA_API_TOKEN belum tersedia di .env.')
     return 1
   }
 
   const expiryUtcMs = parseExpiryUtcMs(existingExpiresAt)
   if (expiryUtcMs === null) {
-    stderr('NUXT_MAGMA_API_TOKEN tersedia, tetapi NUXT_MAGMA_API_TOKEN_EXPIRES_AT tidak ada atau tidak valid.')
+    stderr('MAGMA_API_TOKEN tersedia, tetapi MAGMA_API_TOKEN_EXPIRES_AT tidak ada atau tidak valid.')
     return 1
   }
 
@@ -397,11 +397,11 @@ export async function runMagmaGetToken({
   }
 
   const envFile = await readEnvFile(envFilePath)
-  const existingToken = typeof envFile.values.NUXT_MAGMA_API_TOKEN === 'string'
-    ? envFile.values.NUXT_MAGMA_API_TOKEN.trim()
+  const existingToken = typeof envFile.values.MAGMA_API_TOKEN === 'string'
+    ? envFile.values.MAGMA_API_TOKEN.trim()
     : ''
-  const existingExpiresAt = typeof envFile.values.NUXT_MAGMA_API_TOKEN_EXPIRES_AT === 'string'
-    ? envFile.values.NUXT_MAGMA_API_TOKEN_EXPIRES_AT.trim()
+  const existingExpiresAt = typeof envFile.values.MAGMA_API_TOKEN_EXPIRES_AT === 'string'
+    ? envFile.values.MAGMA_API_TOKEN_EXPIRES_AT.trim()
     : ''
 
   if (options.check) {
@@ -422,7 +422,7 @@ export async function runMagmaGetToken({
 
     if (expiryUtcMs === null) {
       stderr(
-        'NUXT_MAGMA_API_TOKEN sudah ada di .env tanpa nilai NUXT_MAGMA_API_TOKEN_EXPIRES_AT yang valid. Permintaan login dilewati agar tidak terkena batas permintaan login. Jalankan dengan --force untuk memperbarui token.'
+        'MAGMA_API_TOKEN sudah ada di .env tanpa nilai MAGMA_API_TOKEN_EXPIRES_AT yang valid. Permintaan login dilewati agar tidak terkena batas permintaan login. Jalankan dengan --force untuk memperbarui token.'
       )
       return 1
     }
@@ -430,10 +430,10 @@ export async function runMagmaGetToken({
 
   let baseUrl
   try {
-    const rawBaseUrl = resolveEnvValue(envFile.values, 'NUXT_MAGMA_API_BASE_URL', env) || DEFAULT_BASE_URL
+    const rawBaseUrl = resolveEnvValue(envFile.values, 'MAGMA_API_BASE_URL', env) || DEFAULT_BASE_URL
     baseUrl = validateBaseUrl(rawBaseUrl)
   } catch (err) {
-    stderr(err instanceof Error ? err.message : 'NUXT_MAGMA_API_BASE_URL tidak valid.')
+    stderr(err instanceof Error ? err.message : 'MAGMA_API_BASE_URL tidak valid.')
     return 1
   }
 
@@ -534,8 +534,8 @@ export async function runMagmaGetToken({
   }
 
   await upsertEnvFile(envFilePath, envFile.content, {
-    NUXT_MAGMA_API_TOKEN: token,
-    NUXT_MAGMA_API_TOKEN_EXPIRES_AT: expiredAt
+    MAGMA_API_TOKEN: token,
+    MAGMA_API_TOKEN_EXPIRES_AT: expiredAt
   })
 
   const daysInfo =
