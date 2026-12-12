@@ -10,16 +10,12 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  toggleMode: []
+  openModePicker: []
   refresh: []
 }>()
 
 const deferredPrompt = useState<BeforeInstallPromptEvent | null>('pwa-install-prompt', () => null)
 const isInstalled = useState<boolean>('pwa-installed', () => false)
-
-const nextModeLabel = computed(() =>
-  props.mode === 'tuli' ? 'Mode Netra (Screen Reader & TTS)' : 'Mode Tuli (Teks & Ikon)'
-)
 
 const currentModeText = computed(() =>
   props.mode === 'tuli' ? 'Mode Tuli aktif' : 'Mode Netra aktif'
@@ -76,8 +72,8 @@ async function handleInstall(): Promise<void> {
           <button
             type="button"
             class="btn btn-primary touch-target fw-semibold"
-            :aria-label="`Ganti Mode ke ${nextModeLabel}`"
-            @click="emit('toggleMode')"
+            aria-label="Buka halaman pilihan mode aksesibilitas (Mode Tuli atau Mode Netra)"
+            @click="emit('openModePicker')"
           >
             <i class="bi bi-arrow-left-right me-1" aria-hidden="true" />
             <span>Ganti Mode</span>
