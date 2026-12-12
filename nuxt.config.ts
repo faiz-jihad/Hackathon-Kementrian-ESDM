@@ -43,7 +43,8 @@ export default defineNuxtConfig({
     magmaApiTokenExpiresAt: '',
     aiBaseUrl: '',
     aiApiKey: '',
-    aiModel: ''
+    aiModel: '',
+    aiReasoningEffort: ''
   },
   routeRules: {
     '/sw.js': {

@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import OpenAI from 'openai'
 import { SIMULATION_MERAPI_BUNDLE } from '../shared/data/simulation.ts'
 import { validateAiExplanation } from '../server/utils/aiGuardrail.ts'
-import { simplifyMerapiReport } from '../server/utils/aiSimplifier.ts'
+import {
+  isAiTimeoutError,
+  normalizeReasoningEffort,
+  resetAiExplanationCacheForTesting,
+  simplifyMerapiReport
+} from '../server/utils/aiSimplifier.ts'
 import { buildStaticFallbackExplanation } from '../server/utils/fallbackTemplates.ts'
 
 const officialSample = SIMULATION_MERAPI_BUNDLE.official
@@ -132,4 +138,96 @@ test('simplifyMerapiReport falls back safely when AI config is missing', async (
   assert.equal(result.source, 'fallback-template')
   assert.equal(result.reportId, officialSample.reportId)
   assert.ok(result.points.length >= 3)
+})
+
+test('simplifyMerapiReport classifies OpenAI SDK timeouts and forwards allowlisted reasoningEffort', async () => {
+  resetAiExplanationCacheForTesting()
+
+  assert.equal(isAiTimeoutError(new OpenAI.APIConnectionTimeoutError()), true)
+  assert.equal(
+    isAiTimeoutError(
+      Object.assign(new OpenAI.APIUserAbortError({ message: 'Request was aborted.' }), {
+        cause: new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+      })
+    ),
+    true
+  )
+  assert.equal(isAiTimeoutError(new Error('Request timed out.')), true)
+  assert.equal(normalizeReasoningEffort('LOW'), 'low')
+  assert.equal(normalizeReasoningEffort('invalid'), undefined)
+
+  const timeoutResult = await simplifyMerapiReport(
+    officialSample,
+    {
+      baseUrl: 'https://ai.example/v1',
+      apiKey: 'test-key',
+      model: 'test-model',
+      reasoningEffort: 'low'
+    },
+    {
+      createClient: () => ({
+        chat: {
+          completions: {
+            create: async () => {
+              throw new OpenAI.APIConnectionTimeoutError()
+            }
+          }
+        }
+      })
+    }
+  )
+  assert.equal(timeoutResult.source, 'fallback-template')
+  assert.equal(timeoutResult.fallbackReason, 'Layanan AI melebihi batas waktu 10 detik.')
+
+  let capturedBody = null
+  const okResult = await simplifyMerapiReport(
+    officialSample,
+    {
+      baseUrl: 'https://ai.example/v1',
+      apiKey: 'test-key',
+      model: 'test-model',
+      reasoningEffort: 'low'
+    },
+    {
+      createClient: () => ({
+        chat: {
+          completions: {
+            create: async (body) => {
+              capturedBody = body
+              return {
+                choices: [
+                  {
+                    message: {
+                      content: JSON.stringify({
+                        points: [
+                          {
+                            icon: 'volcano',
+                            label: 'Asap kawah terlihat',
+                            text: 'Asap putih keluar dari puncak gunung setinggi sekitar 50 meter.'
+                          },
+                          {
+                            icon: 'activity',
+                            label: 'Ada getaran guguran',
+                            text: 'Alat perekam mencatat beberapa getaran guguran lava.'
+                          },
+                          {
+                            icon: 'shield',
+                            label: 'Ikuti arahan PVMBG',
+                            text: 'Tetap menjauhi zona bahaya sesuai rekomendasi resmi PVMBG.'
+                          }
+                        ]
+                      })
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      })
+    }
+  )
+  assert.equal(okResult.source, 'ai')
+  assert.equal(capturedBody?.reasoning_effort, 'low')
+  assert.equal(capturedBody?.max_tokens, 1200)
 })

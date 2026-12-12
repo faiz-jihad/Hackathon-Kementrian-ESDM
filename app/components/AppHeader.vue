@@ -36,12 +36,12 @@ async function handleInstall(): Promise<void> {
 </script>
 
 <template>
-  <header class="border-bottom bg-white sticky-top shadow-sm">
+  <header class="border-bottom bg-white sticky-md-top shadow-sm">
     <a class="visually-hidden-focusable skip-link touch-target" href="#main-content">
       Lewati ke konten utama
     </a>
 
-    <div class="container app-shell py-3">
+    <div class="container app-shell py-2">
       <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
         <div>
           <p class="fw-bold mb-0 fs-5 text-dark">

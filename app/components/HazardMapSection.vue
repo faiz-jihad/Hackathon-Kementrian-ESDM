@@ -10,7 +10,41 @@ const isLoadingMeta = ref(false)
 const metaError = ref<string | null>(null)
 const meta = ref<WmsMetaResponse | null>(null)
 const selectedLayer = ref<WmsLayerKey>('pmbgi:KRB_GA_2023_KSP')
-const failedTileCount = ref(0)
+const failedTileKeys = ref<Record<string, true>>({})
+const failedTileCount = computed(() => Object.keys(failedTileKeys.value).length)
+
+const activeLayerOption = computed(() =>
+  meta.value?.layers.find((layer) => layer.key === selectedLayer.value) ?? null
+)
+
+const activeLegendItems = computed(() => {
+  if (selectedLayer.value === 'pmbgi:KRB_GA_2023_KSP') {
+    return [
+      {
+        color: '#ef4444',
+        label: 'KRB III (Zona bahaya tertinggi)',
+        detail: 'Area sangat rawan awan panas, aliran lava, guguran batu pijar, dan gas beracun di sekitar puncak dan alur sungai utama.'
+      },
+      {
+        color: '#fb7185',
+        label: 'KRB II (Zona bahaya menengah)',
+        detail: 'Area berpotensi terlanda awan panas, lahar, dan hujan abu lebat saat erupsi meningkat.'
+      },
+      {
+        color: '#facc15',
+        label: 'KRB I (Zona waspada lahar/abu)',
+        detail: 'Area berpotensi terlanda aliran lahar/banjir material vulkanik dan sebaran abu.'
+      }
+    ]
+  }
+  return [
+    {
+      color: '#dc2626',
+      label: 'Zona Rekomendasi Terlarang PVMBG',
+      detail: 'Batas radius dan alur sungai yang dilarang untuk aktivitas warga maupun wisata sesuai rekomendasi PVMBG.'
+    }
+  ]
+})
 
 const tiles = computed(() => {
   if (!meta.value || meta.value.isExpired) {
@@ -37,7 +71,7 @@ async function loadMeta(): Promise<void> {
 
   isLoadingMeta.value = true
   metaError.value = null
-  failedTileCount.value = 0
+  failedTileKeys.value = {}
 
   try {
     meta.value = await $fetch<WmsMetaResponse>('/api/merapi/wms/meta')
@@ -57,7 +91,14 @@ function toggleSection(): void {
 
 function selectLayer(layer: WmsLayerKey): void {
   selectedLayer.value = layer
-  failedTileCount.value = 0
+  failedTileKeys.value = {}
+}
+
+function handleTileError(x: number, y: number): void {
+  const key = `${selectedLayer.value}-${x}-${y}`
+  if (!failedTileKeys.value[key]) {
+    failedTileKeys.value = { ...failedTileKeys.value, [key]: true }
+  }
 }
 
 watch(
@@ -154,6 +195,10 @@ watch(
               </button>
             </div>
 
+            <p v-if="activeLayerOption" class="small text-secondary mb-2">
+              {{ activeLayerOption.description }}
+            </p>
+
             <div
               v-if="failedTileCount > 0"
               class="alert alert-warning border mb-3 small text-dark"
@@ -162,11 +207,11 @@ watch(
               Sebagian tile peta ({{ failedTileCount }}) gagal dimuat dari layanan WMS MAGMA.
             </div>
 
-            <div class="wms-grid-viewport mb-3">
+            <div class="wms-grid-viewport mb-2">
               <div
                 class="wms-tile-grid mx-auto"
                 role="img"
-                :aria-label="`Grid peta ${selectedLayer === 'pmbgi:KRB_GA_2023_KSP' ? 'Kawasan Rawan Bencana' : 'Zona Rekomendasi'} Gunung Merapi pada zoom ${meta.zoom}`"
+                :aria-label="`Grid peta ${selectedLayer === 'pmbgi:KRB_GA_2023_KSP' ? 'Kawasan Rawan Bencana' : 'Zona Rekomendasi'} Gunung Merapi berpusat di Puncak Merapi pada zoom ${meta.zoom}`"
               >
                 <img
                   v-for="tile in tiles"
@@ -177,9 +222,39 @@ watch(
                   alt=""
                   loading="lazy"
                   class="wms-tile-img"
-                  @error="failedTileCount += 1"
+                  :class="{ 'opacity-0': failedTileKeys[`${selectedLayer}-${tile.x}-${tile.y}`] }"
+                  @error="handleTileError(tile.x, tile.y)"
                 >
+                <span class="wms-summit-marker" aria-hidden="true">
+                  <i class="bi bi-triangle-fill" style="font-size: 0.7rem" />
+                </span>
               </div>
+            </div>
+
+            <p class="small text-secondary text-center mb-3">
+              Pusat penanda biru: Puncak Gunung Merapi (7,542° LS, 110,442° BT · Zoom {{ meta.zoom }} · Utara di atas)
+            </p>
+
+            <div class="border rounded bg-light p-3 mb-3">
+              <h3 class="h6 fw-bold mb-2">
+                Legenda Peta ({{ activeLayerOption?.label || selectedLayer }})
+              </h3>
+              <ul class="list-unstyled d-grid gap-2 mb-0 small">
+                <li
+                  v-for="item in activeLegendItems"
+                  :key="item.label"
+                  class="d-flex align-items-start gap-2"
+                >
+                  <span
+                    class="wms-legend-swatch mt-1"
+                    :style="{ backgroundColor: item.color }"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    <strong>{{ item.label }}:</strong> {{ item.detail }}
+                  </span>
+                </li>
+              </ul>
             </div>
           </template>
 
