@@ -14,6 +14,7 @@ const {
   bundle,
   isLoading,
   isRefreshing,
+  isInitialized,
   isOnline,
   liveAnnouncement,
   lastErrorNotice,
@@ -22,6 +23,16 @@ const {
 } = useMerapiReport()
 
 const blindViewRef = ref<{ stopTts: () => void } | null>(null)
+
+const showStartupLoading = computed(
+  () => !isHydrated.value || (mode.value !== null && !isInitialized.value)
+)
+
+const startupMessage = computed(() =>
+  mode.value === null
+    ? 'Menyiapkan aplikasi Inclusive Merapi Assistant...'
+    : 'Memuat laporan resmi Gunung Merapi...'
+)
 
 async function handleSelectMode(selected: AccessibilityMode): Promise<void> {
   selectMode(selected)
@@ -56,16 +67,11 @@ onMounted(() => {
   <div class="min-vh-100 d-flex flex-column">
     <NuxtRouteAnnouncer />
 
-    <div
-      v-if="!isHydrated"
-      class="container app-shell py-5 text-center"
-      role="status"
-      aria-live="polite"
-    >
-      <p class="fw-semibold mb-0">
-        Menyiapkan aplikasi Inclusive Merapi Assistant...
-      </p>
-    </div>
+    <StartupLoading
+      v-if="showStartupLoading"
+      :mode="mode"
+      :message="startupMessage"
+    />
 
     <ModeOnboarding
       v-else-if="mode === null"
@@ -84,35 +90,23 @@ onMounted(() => {
       />
 
       <main id="main-content" class="container app-shell pt-3 flex-grow-1" tabindex="-1">
-        <div
-          v-if="isLoading"
-          class="alert alert-light border mb-3 text-dark"
-          role="status"
-          aria-live="polite"
-        >
-          <i class="bi bi-hourglass-split me-2" aria-hidden="true" />
-          Memuat laporan resmi Gunung Merapi...
-        </div>
+        <ConnectionBanner
+          :bundle="bundle"
+          :live-announcement="liveAnnouncement"
+          :last-error-notice="lastErrorNotice"
+        />
 
-        <template v-else>
-          <ConnectionBanner
-            :bundle="bundle"
-            :live-announcement="liveAnnouncement"
-            :last-error-notice="lastErrorNotice"
-          />
+        <DeafModeView
+          v-if="mode === 'tuli'"
+          :bundle="bundle"
+          :is-online="isOnline"
+        />
 
-          <DeafModeView
-            v-if="mode === 'tuli'"
-            :bundle="bundle"
-            :is-online="isOnline"
-          />
-
-          <BlindModeView
-            v-else
-            ref="blindViewRef"
-            :bundle="bundle"
-          />
-        </template>
+        <BlindModeView
+          v-else
+          ref="blindViewRef"
+          :bundle="bundle"
+        />
       </main>
 
       <footer class="container app-shell border-top py-3 small text-secondary">
