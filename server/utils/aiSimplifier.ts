@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import OpenAI from 'openai'
 import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions'
 import type { OfficialMerapiReport, SimplifiedExplanation } from '../../shared/types/merapi'
@@ -9,7 +10,10 @@ import {
   sanitizeUrlForLog,
   truncateForLog
 } from './externalLogger.ts'
-import { buildStaticFallbackExplanation } from './fallbackTemplates.ts'
+import {
+  buildOfficialGuidanceFallback,
+  buildStaticFallbackExplanation
+} from './fallbackTemplates.ts'
 
 export const AI_TIMEOUT_MS = 10_000
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
@@ -18,14 +22,14 @@ const ALLOWED_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', '
 type AllowedReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high'
 
 const SYSTEM_PROMPT = [
-  'Anda adalah asisten penyederhana bahasa teknis vulkanologi menjadi bahasa Indonesia sehari-hari yang jelas untuk warga sekitar Gunung Merapi, termasuk penyandang Tuli dan netra.',
+  'Anda adalah asisten penyederhana bahasa resmi vulkanologi menjadi bahasa Indonesia sehari-hari yang jelas untuk warga sekitar Gunung Merapi, termasuk penyandang Tuli dan netra.',
   'ATURAN KETAT:',
-  '1. Anda HANYA menyederhanakan pengamatan visual, cuaca, dan kegempaan yang diberikan.',
-  '2. DILARANG mengubah, menebak, atau menyebutkan level/status aktivitas yang berbeda dari fakta resmi.',
-  '3. DILARANG membuat rekomendasi baru atau bertentangan dengan anjuran resmi PVMBG.',
-  '4. Jawab langsung dengan JSON valid tanpa pengantar apa pun, memakai format persis:',
-  '{"points":[{"icon":"volcano|activity|wind|shield|info","label":"Judul singkat","text":"1-2 kalimat bahasa Indonesia sederhana tanpa jargon teknis sulit."}]}',
-  '5. Jumlah poin minimal 3 dan maksimal 5. Setiap poin maksimal 2 kalimat.'
+  '1. Jawab langsung dengan JSON valid tanpa pengantar apa pun, memakai format persis:',
+  '{"guidance":[{"icon":"volcano|activity|wind|shield|info","label":"Judul singkat","text":"1-2 kalimat sederhana."}],"observations":[{"icon":"volcano|activity|wind|shield|info","label":"Judul singkat","text":"1-2 kalimat sederhana."}]}',
+  '2. Bagian "guidance" (2-4 poin) HANYA menyederhanakan Potensi Bahaya & Rekomendasi Resmi PVMBG menjadi bahasa tindakan yang jelas. WAJIB mempertahankan seluruh angka jarak/radius (km/meter), seluruh nama sungai/kali, dan seluruh arah sektor persis seperti data resmi. DILARANG mengulang level/status aktivitas atau detail pengamatan.',
+  '3. Bagian "observations" (2-4 poin) HANYA menyederhanakan pengamatan visual, cuaca, dan kegempaan beserta arti istilah vulkanologi. DILARANG mengulang level/status aktivitas, zona bahaya, nama sungai/radius dari rekomendasi, atau memberi saran/imbauan warga.',
+  '4. DILARANG mengubah, menebak, atau menyebutkan level/status aktivitas yang berbeda dari fakta resmi, dan DILARANG membuat anjuran yang bertentangan dengan rekomendasi resmi PVMBG.',
+  '5. Setiap poin maksimal 2 kalimat ringkas.'
 ].join('\n')
 
 const MAX_EXPLANATION_CACHE_ENTRIES = 50
@@ -56,12 +60,27 @@ export interface AiChatClient {
 }
 
 export interface SimplifyOptions {
+  onCacheHit?: () => void
   createClient?: (opts: {
     baseURL: string
     apiKey: string
     timeout: number
     maxRetries: number
   }) => AiChatClient
+}
+
+function buildExplanationCacheKey(official: OfficialMerapiReport): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        official.reportId,
+        official.activityLevel,
+        official.hazardPotential,
+        official.recommendations,
+        official.technicalNarration.fullOfficialText
+      ])
+    )
+    .digest('hex')
 }
 
 function isValidAiBaseUrl(rawUrl: string): boolean {
@@ -113,8 +132,10 @@ export async function simplifyMerapiReport(
   config: AiSimplifierConfig,
   options: SimplifyOptions = {}
 ): Promise<SimplifiedExplanation> {
-  const cached = validatedExplanationCache.get(official.reportId)
+  const cacheKey = buildExplanationCacheKey(official)
+  const cached = validatedExplanationCache.get(cacheKey)
   if (cached) {
+    options.onCacheHit?.()
     logExternalEvent({
       level: 'debug',
       service: 'ai',
@@ -175,8 +196,13 @@ export async function simplifyMerapiReport(
       })
 
   const technicalPrompt = [
-    `Status Resmi Terkunci (referensi saja, jangan diubah): ${official.activityStatusLabel}`,
-    'Ringkas uraian teknis pengamatan berikut menjadi 3-5 poin bahasa sehari-hari:',
+    `Status Resmi Terkunci (referensi saja, jangan diulang atau diubah): ${official.activityStatusLabel}`,
+    '',
+    'DATA BAGIAN 2 — Ringkas menjadi "guidance" (pertahankan semua jarak/radius, nama sungai, dan arah sektor):',
+    `- Potensi Bahaya Resmi: ${official.hazardPotential}`,
+    `- Rekomendasi Resmi PVMBG:\n${official.recommendations}`,
+    '',
+    'DATA BAGIAN 3 — Ringkas menjadi "observations" (khusus pengamatan & arti istilah, tanpa mengulang status atau rekomendasi):',
     `- Pengamatan visual: ${official.technicalNarration.visual}`,
     `- Keterangan visual lainnya: ${official.technicalNarration.visualOther}`,
     `- Kondisi cuaca/klimatologi: ${official.technicalNarration.climatology}`,
@@ -187,7 +213,7 @@ export async function simplifyMerapiReport(
   const requestBody: ChatCompletionCreateParamsNonStreaming = {
     model,
     temperature: 0.2,
-    max_tokens: 1200,
+    max_tokens: 1500,
     messages: [
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: technicalPrompt }
@@ -225,22 +251,51 @@ export async function simplifyMerapiReport(
       return buildStaticFallbackExplanation(official, check.reason)
     }
 
+    const guidance = check.guidancePoints
+      ? {
+          source: 'ai' as const,
+          notice: null,
+          points: check.guidancePoints
+        }
+      : buildOfficialGuidanceFallback()
+
+    if (!check.guidancePoints) {
+      logExternalEvent({
+        level: 'warn',
+        service: 'ai',
+        event: 'guardrail_guidance_rejected',
+        durationMs: timer.elapsedMs(),
+        meta: {
+          target,
+          model,
+          ...(reasoningEffort ? { reasoningEffort } : {}),
+          reportId: official.reportId,
+          reason: check.guidanceRejectedReason ?? 'Panduan AI gagal validasi fakta.',
+          rawLength: rawContent.length,
+          rawPreview: truncateForLog(rawContent, 200)
+        }
+      })
+    }
+
     const validExplanation: SimplifiedExplanation = {
       reportId: official.reportId,
       source: 'ai',
-      fallbackReason: null,
+      fallbackReason: check.guidanceRejectedReason,
       notice: null,
-      points: check.points,
+      guidance,
+      points: check.observationPoints,
       generatedAtIso: new Date().toISOString()
     }
 
-    if (validatedExplanationCache.size >= MAX_EXPLANATION_CACHE_ENTRIES) {
-      const oldestKey = validatedExplanationCache.keys().next().value
-      if (oldestKey) {
-        validatedExplanationCache.delete(oldestKey)
+    if (check.guidancePoints) {
+      if (validatedExplanationCache.size >= MAX_EXPLANATION_CACHE_ENTRIES) {
+        const oldestKey = validatedExplanationCache.keys().next().value
+        if (oldestKey) {
+          validatedExplanationCache.delete(oldestKey)
+        }
       }
+      validatedExplanationCache.set(cacheKey, validExplanation)
     }
-    validatedExplanationCache.set(official.reportId, validExplanation)
 
     logExternalEvent({
       level: 'info',
@@ -252,7 +307,9 @@ export async function simplifyMerapiReport(
         model,
         ...(reasoningEffort ? { reasoningEffort } : {}),
         reportId: official.reportId,
-        pointsCount: check.points.length
+        guidanceSource: guidance.source,
+        guidancePointsCount: guidance.points.length,
+        pointsCount: check.observationPoints.length
       }
     })
     return validExplanation

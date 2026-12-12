@@ -16,6 +16,8 @@ const {
   statusClass,
   statusIcon,
   hasReporter,
+  hasHazardPotential,
+  hasSimplifiedGuidance,
   recommendationLines
 } = useOfficialReportPresentation(() => props.bundle)
 
@@ -131,38 +133,66 @@ defineExpose({
       </div>
     </section>
 
-    <section class="card mb-4" aria-labelledby="heading-netra-status-resmi">
+    <section class="card mb-4" aria-labelledby="heading-netra-bahaya-langkah">
       <div class="card-body p-3 p-sm-4">
-        <h2 id="heading-netra-status-resmi" class="h4 fw-bold mb-3">
-          Potensi Bahaya dan Rekomendasi Resmi PVMBG
-        </h2>
-
-        <h3 class="h6 fw-bold mb-1">
-          Potensi Bahaya
-        </h3>
-        <p class="official-verbatim-text mb-3">
-          {{ bundle.official.hazardPotential }}
-        </p>
-
-        <h3 class="h6 fw-bold mb-2">
-          Rekomendasi
-        </h3>
-        <div class="d-grid gap-2 official-verbatim-text">
-          <p
-            v-for="(line, index) in recommendationLines"
-            :key="`${bundle.official.reportId}-netra-rec-${index}`"
-            class="mb-0"
-          >
-            {{ line }}
+        <div class="mb-3">
+          <h2 id="heading-netra-bahaya-langkah" class="h4 fw-bold mb-1">
+            Bahaya dan Langkah Aman
+          </h2>
+          <p v-if="hasSimplifiedGuidance" class="small text-secondary mb-0">
+            Ringkasan bahasa sederhana berdasarkan laporan resmi PVMBG.
           </p>
         </div>
+
+        <template v-if="hasSimplifiedGuidance">
+          <ol class="d-grid gap-3 ps-3 mb-0">
+            <li
+              v-for="(point, index) in bundle.explanation.guidance.points"
+              :key="`${bundle.official.reportId}-netra-guid-${index}`"
+            >
+              <strong>{{ point.label }}:</strong> {{ point.text }}
+            </li>
+          </ol>
+        </template>
+
+        <template v-else>
+          <div
+            v-if="bundle.explanation.guidance.notice"
+            class="alert alert-info mb-3 text-dark"
+            role="status"
+          >
+            {{ bundle.explanation.guidance.notice }}
+          </div>
+
+          <template v-if="hasHazardPotential">
+            <h3 class="h6 fw-bold mb-1">
+              Potensi Bahaya
+            </h3>
+            <p class="official-verbatim-text mb-3">
+              {{ bundle.official.hazardPotential }}
+            </p>
+          </template>
+
+          <h3 class="h6 fw-bold mb-2">
+            Rekomendasi
+          </h3>
+          <div class="d-grid gap-2 official-verbatim-text">
+            <p
+              v-for="(line, index) in recommendationLines"
+              :key="`${bundle.official.reportId}-netra-rec-${index}`"
+              class="mb-0"
+            >
+              {{ line }}
+            </p>
+          </div>
+        </template>
       </div>
     </section>
 
-    <section class="card mb-4" aria-labelledby="heading-netra-penjelasan">
+    <section class="card mb-4" aria-labelledby="heading-netra-kondisi">
       <div class="card-body p-3 p-sm-4">
-        <h2 id="heading-netra-penjelasan" class="h4 fw-bold mb-3">
-          Penjelasan Bahasa Sederhana
+        <h2 id="heading-netra-kondisi" class="h4 fw-bold mb-3">
+          Kondisi Gunung Hari Ini
         </h2>
 
         <div
@@ -187,7 +217,7 @@ defineExpose({
     <section class="card mb-4" aria-labelledby="heading-netra-laporan-lengkap">
       <div class="card-body p-3 p-sm-4">
         <h2 id="heading-netra-laporan-lengkap" class="h4 fw-bold mb-3">
-          Detail Pengamatan Resmi
+          {{ hasSimplifiedGuidance ? 'Laporan Resmi Lengkap PVMBG' : 'Detail Pengamatan Resmi' }}
         </h2>
         <button
           type="button"
@@ -197,7 +227,12 @@ defineExpose({
           aria-controls="panel-netra-teks-resmi"
           @click="showFullOfficial = !showFullOfficial"
         >
-          {{ showFullOfficial ? 'Sembunyikan detail pengamatan' : 'Tampilkan detail pengamatan' }}
+          <template v-if="hasSimplifiedGuidance">
+            {{ showFullOfficial ? 'Sembunyikan laporan resmi lengkap' : 'Tampilkan laporan resmi lengkap' }}
+          </template>
+          <template v-else>
+            {{ showFullOfficial ? 'Sembunyikan detail pengamatan' : 'Tampilkan detail pengamatan' }}
+          </template>
         </button>
 
         <div
@@ -205,6 +240,34 @@ defineExpose({
           class="collapse"
           :class="{ show: showFullOfficial }"
         >
+          <template v-if="hasSimplifiedGuidance">
+            <template v-if="hasHazardPotential">
+              <h3 class="h6 fw-bold mb-1">
+                Potensi Bahaya Resmi
+              </h3>
+              <p class="official-verbatim-text mb-3">
+                {{ bundle.official.hazardPotential }}
+              </p>
+            </template>
+
+            <h3 class="h6 fw-bold mb-2">
+              Rekomendasi Resmi
+            </h3>
+            <div class="d-grid gap-2 official-verbatim-text mb-3">
+              <p
+                v-for="(line, index) in recommendationLines"
+                :key="`${bundle.official.reportId}-netra-full-rec-${index}`"
+                class="mb-0"
+              >
+                {{ line }}
+              </p>
+            </div>
+
+            <h3 class="h6 fw-bold mb-2">
+              Detail Pengamatan Resmi
+            </h3>
+          </template>
+
           <p v-if="hasReporter" class="small text-secondary mb-2">
             Disusun oleh: {{ bundle.official.reporter }}
           </p>

@@ -1,5 +1,9 @@
-import { EMPTY_OPTIONAL_TEXT } from '../../shared/constants/merapi'
-import type { ActivityLevel, MerapiReportBundle } from '../../shared/types/merapi'
+import { EMPTY_OPTIONAL_TEXT } from '../../shared/constants/merapi.ts'
+import type {
+  ActivityLevel,
+  MerapiReportBundle,
+  SimplifiedExplanation
+} from '../../shared/types/merapi'
 
 export const LEVEL_ICON: Record<ActivityLevel, string> = {
   1: 'bi-check-circle-fill',
@@ -8,7 +12,14 @@ export const LEVEL_ICON: Record<ActivityLevel, string> = {
   4: 'bi-shield-fill-exclamation'
 }
 
-/** Derive shared CSS classes, icon, reporter flag, and recommendation lines for report views. */
+export function hasSimplifiedGuidancePoints(explanation: SimplifiedExplanation): boolean {
+  return (
+    explanation.guidance.source !== 'official-fallback' &&
+    explanation.guidance.points.length > 0
+  )
+}
+
+/** Derive shared CSS classes, icon, presentation flags, and recommendation lines for report views. */
 export function useOfficialReportPresentation(getBundle: () => MerapiReportBundle) {
   const statusClass = computed(() => `merapi-level-${getBundle().official.activityLevel}`)
   const statusIcon = computed(() => LEVEL_ICON[getBundle().official.activityLevel])
@@ -16,6 +27,13 @@ export function useOfficialReportPresentation(getBundle: () => MerapiReportBundl
     const reporter = getBundle().official.reporter?.trim()
     return Boolean(reporter && reporter !== EMPTY_OPTIONAL_TEXT)
   })
+  const hasHazardPotential = computed(() => {
+    const hazard = getBundle().official.hazardPotential?.trim()
+    return Boolean(hazard && hazard !== EMPTY_OPTIONAL_TEXT)
+  })
+  const hasSimplifiedGuidance = computed(() =>
+    hasSimplifiedGuidancePoints(getBundle().explanation)
+  )
   const recommendationLines = computed(() =>
     getBundle()
       .official.recommendations.split(/\r?\n/)
@@ -27,6 +45,8 @@ export function useOfficialReportPresentation(getBundle: () => MerapiReportBundl
     statusClass,
     statusIcon,
     hasReporter,
+    hasHazardPotential,
+    hasSimplifiedGuidance,
     recommendationLines
   }
 }

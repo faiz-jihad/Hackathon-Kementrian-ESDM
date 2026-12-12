@@ -386,6 +386,54 @@ test('simplifyMerapiReport logs upstream error metadata and guardrail raw previe
     assert.equal(records[1].parsed.rawLength, 46)
     assert.ok(String(records[1].parsed.rawPreview).includes('Maaf, saya tidak bisa'))
     assert.ok(!records[0].serialized.includes('rc_live_secretvalue999'))
+
+    resetAiExplanationCacheForTesting()
+    await simplifyMerapiReport(
+      SIMULATION_MERAPI_BUNDLE.official,
+      {
+        baseUrl: 'https://ai.example/v1',
+        apiKey: 'rc_live_secretvalue999',
+        model: 'deepseek-v4.1-flash'
+      },
+      {
+        createClient: () => ({
+          chat: {
+            completions: {
+              create: async () => ({
+                choices: [
+                  {
+                    message: {
+                      content: JSON.stringify({
+                        guidance: [
+                          {
+                            icon: 'shield',
+                            label: 'Ringkasan sk-secret1234567890',
+                            text: 'Jauhi area bahaya.'
+                          }
+                        ],
+                        observations: [
+                          {
+                            icon: 'volcano',
+                            label: 'Asap kawah',
+                            text: 'Terlihat asap putih tipis dari puncak gunung.'
+                          }
+                        ]
+                      })
+                    }
+                  }
+                ]
+              })
+            }
+          }
+        })
+      }
+    )
+
+    assert.equal(records.length, 4)
+    assert.equal(records[2].parsed.event, 'guardrail_guidance_rejected')
+    assert.ok(!records[2].serialized.includes('sk-secret1234567890'))
+    assert.equal(records[3].parsed.event, 'simplify_success')
+    assert.equal(records[3].parsed.guidanceSource, 'official-fallback')
   } finally {
     setExternalLogFormatForTesting(null)
     setExternalLogLevelForTesting(null)

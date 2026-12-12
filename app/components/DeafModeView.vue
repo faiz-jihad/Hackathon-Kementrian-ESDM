@@ -20,6 +20,8 @@ const {
   statusClass,
   statusIcon,
   hasReporter,
+  hasHazardPotential,
+  hasSimplifiedGuidance,
   recommendationLines
 } = useOfficialReportPresentation(() => props.bundle)
 
@@ -53,11 +55,92 @@ function getPointIconClass(icon: PointIcon): string {
       </div>
     </section>
 
-    <section class="card mb-4 shadow-sm" aria-labelledby="heading-ringkasan-sederhana">
+    <section class="card mb-4 shadow-sm" aria-labelledby="heading-bahaya-langkah-aman">
       <div class="card-body p-3 p-sm-4">
-        <h2 id="heading-ringkasan-sederhana" class="h4 fw-bold mb-3 d-flex align-items-center gap-2">
+        <div class="mb-3">
+          <h2 id="heading-bahaya-langkah-aman" class="h4 fw-bold mb-1 d-flex align-items-center gap-2">
+            <i class="bi bi-shield-fill-check text-primary" aria-hidden="true" />
+            <span>Bahaya &amp; Langkah Aman</span>
+          </h2>
+          <p v-if="hasSimplifiedGuidance" class="small text-secondary mb-0">
+            Ringkasan bahasa sederhana berdasarkan laporan resmi PVMBG.
+          </p>
+        </div>
+
+        <template v-if="hasSimplifiedGuidance">
+          <ul class="list-unstyled d-grid gap-3 mb-0">
+            <li
+              v-for="(point, index) in bundle.explanation.guidance.points"
+              :key="`${bundle.official.reportId}-guid-${index}`"
+              class="border rounded-3 p-3 bg-light"
+            >
+              <div class="d-flex align-items-start gap-3">
+                <span
+                  class="d-inline-flex align-items-center justify-content-center rounded-circle bg-primary text-white flex-shrink-0 mt-1"
+                  style="width: 44px; height: 44px"
+                  aria-hidden="true"
+                >
+                  <i class="bi fs-5" :class="getPointIconClass(point.icon)" />
+                </span>
+                <div>
+                  <h3 class="h6 fw-bold mb-1">
+                    {{ point.label }}
+                  </h3>
+                  <p class="mb-0">
+                    {{ point.text }}
+                  </p>
+                </div>
+              </div>
+            </li>
+          </ul>
+        </template>
+
+        <template v-else>
+          <div
+            v-if="bundle.explanation.guidance.notice"
+            class="alert alert-info mb-3 text-dark"
+            role="status"
+          >
+            <i class="bi bi-info-circle-fill me-2" aria-hidden="true" />
+            {{ bundle.explanation.guidance.notice }}
+          </div>
+
+          <template v-if="hasHazardPotential">
+            <div class="mb-3">
+              <h3 class="h6 fw-bold text-uppercase text-secondary mb-1">
+                Potensi Bahaya
+              </h3>
+              <p class="mb-0 official-verbatim-text">
+                {{ bundle.official.hazardPotential }}
+              </p>
+            </div>
+
+            <hr class="my-3">
+          </template>
+
+          <div>
+            <h3 class="h6 fw-bold text-uppercase text-secondary mb-2">
+              Rekomendasi
+            </h3>
+            <div class="d-grid gap-2 official-verbatim-text">
+              <p
+                v-for="(line, index) in recommendationLines"
+                :key="`${bundle.official.reportId}-rec-${index}`"
+                class="mb-0"
+              >
+                {{ line }}
+              </p>
+            </div>
+          </div>
+        </template>
+      </div>
+    </section>
+
+    <section class="card mb-4 shadow-sm" aria-labelledby="heading-kondisi-gunung">
+      <div class="card-body p-3 p-sm-4">
+        <h2 id="heading-kondisi-gunung" class="h4 fw-bold mb-3 d-flex align-items-center gap-2">
           <i class="bi bi-chat-square-text-fill text-primary" aria-hidden="true" />
-          <span>Penjelasan Bahasa Sederhana</span>
+          <span>Kondisi Gunung Hari Ini</span>
         </h2>
 
         <div
@@ -97,41 +180,6 @@ function getPointIconClass(icon: PointIcon): string {
       </div>
     </section>
 
-    <section class="card mb-4 shadow-sm" aria-labelledby="heading-rekomendasi-resmi">
-      <div class="card-body p-3 p-sm-4">
-        <h2 id="heading-rekomendasi-resmi" class="h4 fw-bold mb-3 d-flex align-items-center gap-2">
-          <i class="bi bi-shield-fill-check text-primary" aria-hidden="true" />
-          <span>Potensi Bahaya &amp; Rekomendasi Resmi PVMBG</span>
-        </h2>
-
-        <div class="mb-3">
-          <h3 class="h6 fw-bold text-uppercase text-secondary mb-1">
-            Potensi Bahaya
-          </h3>
-          <p class="mb-0 official-verbatim-text">
-            {{ bundle.official.hazardPotential }}
-          </p>
-        </div>
-
-        <hr class="my-3">
-
-        <div>
-          <h3 class="h6 fw-bold text-uppercase text-secondary mb-2">
-            Rekomendasi
-          </h3>
-          <div class="d-grid gap-2 official-verbatim-text">
-            <p
-              v-for="(line, index) in recommendationLines"
-              :key="`${bundle.official.reportId}-rec-${index}`"
-              class="mb-0"
-            >
-              {{ line }}
-            </p>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <HazardMapSection :is-online="isOnline" />
 
     <section class="card mb-4" aria-labelledby="heading-teks-resmi">
@@ -146,7 +194,7 @@ function getPointIconClass(icon: PointIcon): string {
           >
             <span>
               <i class="bi bi-file-earmark-text-fill text-primary me-2" aria-hidden="true" />
-              Detail Pengamatan Resmi
+              {{ hasSimplifiedGuidance ? 'Laporan Resmi Lengkap PVMBG' : 'Detail Pengamatan Resmi' }}
             </span>
             <i
               class="bi"
@@ -163,6 +211,42 @@ function getPointIconClass(icon: PointIcon): string {
         :class="{ show: showFullOfficial }"
       >
         <div class="card-body p-3 p-sm-4">
+          <template v-if="hasSimplifiedGuidance">
+            <template v-if="hasHazardPotential">
+              <div class="mb-3">
+                <h3 class="h6 fw-bold text-uppercase text-secondary mb-1">
+                  Potensi Bahaya Resmi
+                </h3>
+                <p class="mb-0 official-verbatim-text">
+                  {{ bundle.official.hazardPotential }}
+                </p>
+              </div>
+
+              <hr class="my-3">
+            </template>
+
+            <div class="mb-3">
+              <h3 class="h6 fw-bold text-uppercase text-secondary mb-2">
+                Rekomendasi Resmi
+              </h3>
+              <div class="d-grid gap-2 official-verbatim-text">
+                <p
+                  v-for="(line, index) in recommendationLines"
+                  :key="`${bundle.official.reportId}-full-rec-${index}`"
+                  class="mb-0"
+                >
+                  {{ line }}
+                </p>
+              </div>
+            </div>
+
+            <hr class="my-3">
+
+            <h3 class="h6 fw-bold text-uppercase text-secondary mb-2">
+              Detail Pengamatan Resmi
+            </h3>
+          </template>
+
           <p v-if="hasReporter" class="small text-secondary mb-2">
             Disusun oleh: {{ bundle.official.reporter }}
           </p>

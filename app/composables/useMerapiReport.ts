@@ -1,3 +1,4 @@
+import { EMPTY_OPTIONAL_TEXT } from '../../shared/constants/merapi'
 import { SIMULATION_MERAPI_BUNDLE } from '../../shared/data/simulation'
 import type {
   DataOrigin,
@@ -6,6 +7,7 @@ import type {
 } from '../../shared/types/merapi'
 import {
   isRecordStale,
+  isValidCachedRecord,
   loadLatestReportPair,
   saveReportPair,
   type CachedReportRecord
@@ -83,11 +85,14 @@ export function useMerapiReport() {
     options: { force?: boolean; isManual?: boolean } = {}
   ): Promise<boolean> {
     const params = new URLSearchParams()
-    if (
+    const canReuseCachedAi = Boolean(
       cachedRecord &&
-      SERVER_REPORT_ID_PATTERN.test(cachedRecord.official.reportId) &&
-      cachedRecord.explanation.source === 'ai'
-    ) {
+        SERVER_REPORT_ID_PATTERN.test(cachedRecord.official.reportId) &&
+        cachedRecord.official.hazardPotential.trim() !== EMPTY_OPTIONAL_TEXT &&
+        cachedRecord.explanation.source === 'ai' &&
+        cachedRecord.explanation.guidance.source === 'ai'
+    )
+    if (canReuseCachedAi && cachedRecord) {
       params.set('cachedReportId', cachedRecord.official.reportId)
     }
     if (options.force) {
@@ -102,13 +107,32 @@ export function useMerapiReport() {
         timeout: CLIENT_FETCH_TIMEOUT_MS,
         retry: 0
       })
+      const canUseUnchangedCache = Boolean(
+        response.status === 'unchanged' &&
+          canReuseCachedAi &&
+          cachedRecord &&
+          response.official?.reportId === cachedRecord.official.reportId &&
+          response.official.hazardPotential === cachedRecord.official.hazardPotential &&
+          response.official.recommendations === cachedRecord.official.recommendations
+      )
       const nextExplanation =
-        response.status === 'unchanged' && cachedRecord
+        canUseUnchangedCache && cachedRecord
           ? cachedRecord.explanation
           : response.explanation
 
       if (!nextExplanation) {
         throw new Error('Respons server tidak menyertakan penjelasan.')
+      }
+
+      if (
+        !isValidCachedRecord({
+          id: 'latest',
+          official: response.official,
+          explanation: nextExplanation,
+          syncedAtIso: response.syncedAtIso
+        })
+      ) {
+        throw new Error('Struktur laporan dari server tidak valid.')
       }
 
       const nextBundle: MerapiReportBundle = {
