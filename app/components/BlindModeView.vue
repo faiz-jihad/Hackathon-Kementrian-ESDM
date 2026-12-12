@@ -12,6 +12,13 @@ const pauseResumeLabel = computed(() =>
   tts.status.value === 'paused' ? 'Lanjutkan' : 'Jeda'
 )
 
+function handleVoiceChange(event: Event): void {
+  const target = event.target as HTMLSelectElement | null
+  if (target?.value) {
+    tts.setVoice(target.value, props.bundle)
+  }
+}
+
 const {
   statusClass,
   statusIcon,
@@ -121,6 +128,38 @@ defineExpose({
             <span>Pelan</span>
           </button>
         </div>
+
+        <div
+          v-if="tts.isSupported.value && tts.indonesianVoices.value.length > 1"
+          class="mt-3"
+        >
+          <label for="select-suara-tts" class="form-label fw-semibold mb-1">
+            Suara Bahasa Indonesia:
+          </label>
+          <select
+            id="select-suara-tts"
+            class="form-select touch-target"
+            aria-label="Pilih suara Bahasa Indonesia"
+            :value="tts.selectedVoiceURI.value"
+            @change="handleVoiceChange"
+          >
+            <option
+              v-for="voice in tts.indonesianVoices.value"
+              :key="voice.voiceURI"
+              :value="voice.voiceURI"
+            >
+              {{ voice.name }} ({{ voice.localService ? 'Offline' : 'Online' }})
+            </option>
+          </select>
+        </div>
+
+        <p
+          v-if="tts.isSupported.value && tts.voicesLoaded.value && !tts.hasIndonesianVoice.value"
+          class="alert alert-warning text-dark small mt-3 mb-0"
+          role="note"
+        >
+          Suara Bahasa Indonesia (id-ID) belum tersedia di perangkat ini. Pembacaan akan memakai suara bawaan peramban.
+        </p>
 
         <p
           class="mb-0 small fw-semibold text-dark"
