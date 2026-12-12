@@ -1,0 +1,76 @@
+import type { MerapiReportApiResponse } from '../../../shared/types/merapi'
+import { simplifyMerapiReport } from '../../utils/aiSimplifier'
+import { fetchLatestMerapiFromMagma, MagmaUpstreamError } from '../../utils/magma'
+import { recordTelemetryEvent } from '../../utils/telemetry'
+
+const REPORT_ID_PATTERN = /^MER-[0-9A-Za-z_-]{4,32}$/
+
+export default defineEventHandler(async (event): Promise<MerapiReportApiResponse> => {
+  const query = getQuery(event)
+  const rawCachedReportId =
+    typeof query.cachedReportId === 'string' ? query.cachedReportId.trim() : ''
+
+  if (rawCachedReportId && !REPORT_ID_PATTERN.test(rawCachedReportId)) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Parameter cachedReportId tidak valid.'
+    })
+  }
+
+  const forceRefresh = query.force === '1' || query.force === 'true'
+  const config = useRuntimeConfig(event)
+
+  let official
+  try {
+    official = await fetchLatestMerapiFromMagma({
+      baseUrl: String(config.magmaApiBaseUrl || 'https://vsi.esdm.go.id/data/api'),
+      token: String(config.magmaApiToken || ''),
+      tokenExpiresAt: String(config.magmaApiTokenExpiresAt || ''),
+      forceRefresh
+    })
+  } catch (err) {
+    if (err instanceof MagmaUpstreamError) {
+      if (err.retryAfterSeconds) {
+        setResponseHeader(event, 'Retry-After', String(err.retryAfterSeconds))
+      }
+      throw createError({
+        statusCode: err.statusCode,
+        statusMessage: err.message
+      })
+    }
+    throw createError({
+      statusCode: 502,
+      statusMessage: 'Gagal mengambil laporan Gunung Merapi dari server MAGMA.'
+    })
+  }
+
+  const syncedAtIso = new Date().toISOString()
+
+  if (rawCachedReportId && rawCachedReportId === official.reportId) {
+    recordTelemetryEvent({ type: 'ai_outcome', outcome: 'cacheHit' })
+    return {
+      status: 'unchanged',
+      official,
+      skipAi: true,
+      syncedAtIso
+    }
+  }
+
+  const explanation = await simplifyMerapiReport(official, {
+    baseUrl: process.env.AI_BASE_URL || String(config.aiBaseUrl || ''),
+    apiKey: process.env.AI_API_KEY || String(config.aiApiKey || ''),
+    model: process.env.AI_MODEL || String(config.aiModel || '')
+  })
+
+  recordTelemetryEvent({
+    type: 'ai_outcome',
+    outcome: explanation.source === 'ai' ? 'success' : 'fallback'
+  })
+
+  return {
+    status: 'ok',
+    official,
+    explanation,
+    syncedAtIso
+  }
+})

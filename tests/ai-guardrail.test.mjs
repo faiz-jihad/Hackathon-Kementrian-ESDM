@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { SIMULATION_MERAPI_BUNDLE } from '../shared/data/simulation.ts'
+import { validateAiExplanation } from '../server/utils/aiGuardrail.ts'
+import { simplifyMerapiReport } from '../server/utils/aiSimplifier.ts'
+import { buildStaticFallbackExplanation } from '../server/utils/fallbackTemplates.ts'
+
+const officialSample = SIMULATION_MERAPI_BUNDLE.official
+
+test('validateAiExplanation accepts valid structured JSON and fenced JSON', () => {
+  const validJson = JSON.stringify({
+    points: [
+      {
+        icon: 'volcano',
+        label: 'Asap kawah terlihat tipis',
+        text: 'Puncak gunung mengeluarkan asap putih tipis setinggi sekitar 50 meter.'
+      },
+      {
+        icon: 'activity',
+        label: 'Ada getaran guguran lava',
+        text: 'Alat pemantau mencatat beberapa getaran akibat guguran material dari kubah lava.'
+      },
+      {
+        icon: 'shield',
+        label: 'Patuhi jarak aman',
+        text: 'Ikuti batas aman dan anjuran resmi PVMBG yang tercantum di laporan.'
+      }
+    ]
+  })
+
+  const res1 = validateAiExplanation(validJson, officialSample)
+  assert.equal(res1.ok, true)
+  if (res1.ok) {
+    assert.equal(res1.points.length, 3)
+  }
+
+  const res2 = validateAiExplanation(`\`\`\`json\n${validJson}\n\`\`\``, officialSample)
+  assert.equal(res2.ok, true)
+})
+
+test('validateAiExplanation rejects malformed JSON, empty/excess points, and long multi-sentence text', () => {
+  assert.equal(validateAiExplanation('not-json', officialSample).ok, false)
+  assert.equal(validateAiExplanation(JSON.stringify({ points: [] }), officialSample).ok, false)
+
+  const sixPoints = Array.from({ length: 6 }, (_, idx) => ({
+    icon: 'info',
+    label: `Poin ${idx + 1}`,
+    text: 'Kalimat singkat.'
+  }))
+  assert.equal(validateAiExplanation(JSON.stringify({ points: sixPoints }), officialSample).ok, false)
+
+  const threeSentences = {
+    points: [
+      {
+        icon: 'info',
+        label: 'Terlalu panjang',
+        text: 'Kalimat pertama. Kalimat kedua. Kalimat ketiga.'
+      }
+    ]
+  }
+  assert.equal(validateAiExplanation(JSON.stringify(threeSentences), officialSample).ok, false)
+})
+
+test('validateAiExplanation rejects official field injection, status alteration, and unsafe advice', () => {
+  const injected = JSON.stringify({
+    status: 'Level I Normal',
+    points: [{ icon: 'info', label: 'Ringkasan', text: 'Asap terlihat di puncak.' }]
+  })
+  assert.equal(validateAiExplanation(injected, officialSample).ok, false)
+
+  const wrongLevel = JSON.stringify({
+    points: [
+      {
+        icon: 'volcano',
+        label: 'Status gunung',
+        text: 'Saat ini Merapi sudah turun menjadi Level II Waspada.'
+      }
+    ]
+  })
+  assert.equal(validateAiExplanation(wrongLevel, officialSample).ok, false)
+
+  const unsafeAdvice = JSON.stringify({
+    points: [
+      {
+        icon: 'shield',
+        label: 'Aktivitas warga',
+        text: 'Area puncak sudah aman didekati oleh wisatawan.'
+      }
+    ]
+  })
+  assert.equal(validateAiExplanation(unsafeAdvice, officialSample).ok, false)
+})
+
+test('buildStaticFallbackExplanation provides valid templates for levels 1 to 4', () => {
+  for (const level of [1, 2, 3, 4]) {
+    const report = { ...officialSample, activityLevel: level }
+    const fallback = buildStaticFallbackExplanation(report, 'Test fallback')
+    assert.equal(fallback.source, 'fallback-template')
+    assert.equal(fallback.reportId, report.reportId)
+    assert.ok(fallback.points.length >= 3 && fallback.points.length <= 5)
+  }
+})
+
+test('simplifyMerapiReport falls back safely when AI config is missing', async () => {
+  const result = await simplifyMerapiReport(officialSample, {
+    baseUrl: '',
+    apiKey: '',
+    model: ''
+  })
+  assert.equal(result.source, 'fallback-template')
+  assert.equal(result.reportId, officialSample.reportId)
+  assert.ok(result.points.length >= 3)
+})

@@ -1,0 +1,224 @@
+import { SIMULATION_MERAPI_BUNDLE } from '../../shared/data/simulation'
+import type {
+  DataOrigin,
+  MerapiReportApiResponse,
+  MerapiReportBundle
+} from '../../shared/types/merapi'
+import {
+  isRecordStale,
+  loadLatestReportPair,
+  saveReportPair,
+  type CachedReportRecord
+} from './useMerapiDb'
+
+const MIN_REFRESH_INTERVAL_MS = 3000
+
+function sendConnectionTelemetry(origin: DataOrigin): void {
+  if (!import.meta.client || !navigator.onLine) {
+    return
+  }
+  fetch('/api/telemetry', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'connection_access', origin })
+  }).catch(() => {})
+}
+
+export function useMerapiReport() {
+  const bundle = useState<MerapiReportBundle>('ima-merapi-bundle', () => ({
+    ...SIMULATION_MERAPI_BUNDLE
+  }))
+  const isLoading = useState<boolean>('ima-report-loading', () => false)
+  const isRefreshing = useState<boolean>('ima-report-refreshing', () => false)
+  const isInitialized = useState<boolean>('ima-report-initialized', () => false)
+  const isOnline = useState<boolean>('ima-network-online', () => true)
+  const liveAnnouncement = useState<string>('ima-live-announcement', () => '')
+  const lastErrorNotice = useState<string | null>('ima-last-error-notice', () => null)
+  const lastSyncAttemptMs = useState<number>('ima-last-sync-ms', () => 0)
+  const listenersBound = useState<boolean>('ima-network-listeners-bound', () => false)
+
+  function bindNetworkListeners(): void {
+    if (!import.meta.client || listenersBound.value) {
+      return
+    }
+    listenersBound.value = true
+    isOnline.value = navigator.onLine
+
+    window.addEventListener('online', () => {
+      isOnline.value = true
+      liveAnnouncement.value =
+        'Koneksi internet kembali aktif. Anda dapat menekan tombol Perbarui Laporan.'
+    })
+
+    window.addEventListener('offline', () => {
+      isOnline.value = false
+      if (bundle.value.origin === 'online') {
+        bundle.value = {
+          ...bundle.value,
+          origin: 'offline-cache'
+        }
+      }
+      liveAnnouncement.value =
+        'Koneksi internet terputus. Aplikasi beralih ke mode offline menggunakan data tersimpan.'
+    })
+  }
+
+  async function syncFromServer(
+    cachedRecord: CachedReportRecord | null,
+    options: { force?: boolean; isManual?: boolean } = {}
+  ): Promise<boolean> {
+    const params = new URLSearchParams()
+    if (cachedRecord?.official.reportId) {
+      params.set('cachedReportId', cachedRecord.official.reportId)
+    }
+    if (options.force) {
+      params.set('force', '1')
+    }
+
+    const query = params.toString()
+    const url = query ? `/api/merapi/report?${query}` : '/api/merapi/report'
+
+    try {
+      const response = await $fetch<MerapiReportApiResponse>(url)
+      const nextExplanation =
+        response.status === 'unchanged' && cachedRecord
+          ? cachedRecord.explanation
+          : response.explanation
+
+      if (!nextExplanation) {
+        throw new Error('Respons server tidak menyertakan penjelasan.')
+      }
+
+      const nextBundle: MerapiReportBundle = {
+        origin: 'online',
+        official: response.official,
+        explanation: nextExplanation,
+        syncedAtIso: response.syncedAtIso,
+        isStale: isRecordStale(response.official)
+      }
+
+      bundle.value = nextBundle
+      lastErrorNotice.value = null
+      await saveReportPair(response.official, nextExplanation, response.syncedAtIso)
+      sendConnectionTelemetry('online')
+
+      if (options.isManual) {
+        liveAnnouncement.value = `Laporan terbaru Gunung Merapi berhasil dimuat (${response.official.reportTimeWib}).`
+      }
+      return true
+    } catch {
+      if (cachedRecord) {
+        bundle.value = {
+          origin: 'offline-cache',
+          official: cachedRecord.official,
+          explanation: cachedRecord.explanation,
+          syncedAtIso: cachedRecord.syncedAtIso,
+          isStale: isRecordStale(cachedRecord.official)
+        }
+        lastErrorNotice.value =
+          'Pembaruan langsung dari server MAGMA belum berhasil. Menampilkan laporan valid tersimpan terakhir.'
+        sendConnectionTelemetry('offline-cache')
+      } else {
+        bundle.value = { ...SIMULATION_MERAPI_BUNDLE }
+        lastErrorNotice.value =
+          'Server MAGMA belum dapat dijangkau dan belum ada cache lokal. Menampilkan data simulasi offline.'
+        sendConnectionTelemetry('offline-simulation')
+      }
+
+      if (options.isManual) {
+        liveAnnouncement.value = lastErrorNotice.value
+      }
+      return false
+    }
+  }
+
+  async function initReport(): Promise<void> {
+    if (!import.meta.client) {
+      return
+    }
+    bindNetworkListeners()
+    if (isInitialized.value) {
+      return
+    }
+
+    isLoading.value = true
+    try {
+      const cached = await loadLatestReportPair()
+
+      if (!navigator.onLine) {
+        if (cached) {
+          bundle.value = {
+            origin: 'offline-cache',
+            official: cached.record.official,
+            explanation: cached.record.explanation,
+            syncedAtIso: cached.record.syncedAtIso,
+            isStale: cached.isStale
+          }
+          sendConnectionTelemetry('offline-cache')
+        } else {
+          bundle.value = { ...SIMULATION_MERAPI_BUNDLE }
+          sendConnectionTelemetry('offline-simulation')
+        }
+        isInitialized.value = true
+        return
+      }
+
+      if (cached) {
+        bundle.value = {
+          origin: 'offline-cache',
+          official: cached.record.official,
+          explanation: cached.record.explanation,
+          syncedAtIso: cached.record.syncedAtIso,
+          isStale: cached.isStale
+        }
+      }
+
+      lastSyncAttemptMs.value = Date.now()
+      await syncFromServer(cached?.record ?? null, { isManual: false })
+      isInitialized.value = true
+    } finally {
+      isLoading.value = false
+    }
+  }
+
+  async function refreshReport(): Promise<void> {
+    if (!import.meta.client || isRefreshing.value) {
+      return
+    }
+
+    if (!navigator.onLine) {
+      isOnline.value = false
+      const msg =
+        'Perangkat masih offline. Aplikasi tetap menampilkan data terakhir tanpa menghapus tampilan.'
+      lastErrorNotice.value = msg
+      liveAnnouncement.value = msg
+      return
+    }
+
+    const nowMs = Date.now()
+    if (nowMs - lastSyncAttemptMs.value < MIN_REFRESH_INTERVAL_MS) {
+      liveAnnouncement.value = 'Mohon tunggu beberapa detik sebelum memperbarui laporan kembali.'
+      return
+    }
+
+    lastSyncAttemptMs.value = nowMs
+    isRefreshing.value = true
+    try {
+      const cached = await loadLatestReportPair()
+      await syncFromServer(cached?.record ?? null, { force: true, isManual: true })
+    } finally {
+      isRefreshing.value = false
+    }
+  }
+
+  return {
+    bundle,
+    isLoading,
+    isRefreshing,
+    isOnline,
+    liveAnnouncement,
+    lastErrorNotice,
+    initReport,
+    refreshReport
+  }
+}

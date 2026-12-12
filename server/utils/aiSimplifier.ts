@@ -1,0 +1,125 @@
+import OpenAI from 'openai'
+import type { OfficialMerapiReport, SimplifiedExplanation } from '../../shared/types/merapi'
+import { validateAiExplanation } from './aiGuardrail.ts'
+import { buildStaticFallbackExplanation } from './fallbackTemplates.ts'
+
+export const AI_TIMEOUT_MS = 10_000
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+
+const SYSTEM_PROMPT = [
+  'Anda adalah asisten penyederhana bahasa teknis vulkanologi menjadi bahasa Indonesia sehari-hari yang sangat jelas untuk warga sekitar Gunung Merapi, termasuk penyandang Tuli dan netra.',
+  'ATURAN KETAT:',
+  '1. Anda HANYA menyederhanakan pengamatan visual, cuaca, dan kegempaan yang diberikan.',
+  '2. DILARANG mengubah, menebak, atau menyebutkan level/status aktivitas yang berbeda dari fakta resmi.',
+  '3. DILARANG membuat rekomendasi baru atau bertentangan dengan anjuran resmi PVMBG.',
+  '4. Hasilkan JSON valid TANPA teks lain di luar JSON dengan format persis:',
+  '{"points":[{"icon":"volcano|activity|wind|shield|info","label":"Judul singkat","text":"1-2 kalimat bahasa Indonesia sederhana tanpa jargon teknis sulit."}]}',
+  '5. Jumlah poin minimal 3 dan maksimal 5. Setiap poin maksimal 2 kalimat.'
+].join('\n')
+
+const validatedExplanationCache = new Map<string, SimplifiedExplanation>()
+
+export function resetAiExplanationCacheForTesting(): void {
+  validatedExplanationCache.clear()
+}
+
+export interface AiSimplifierConfig {
+  baseUrl: string
+  apiKey: string
+  model: string
+}
+
+function isValidAiBaseUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim())
+    if (parsed.protocol === 'https:') {
+      return true
+    }
+    return parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())
+  } catch {
+    return false
+  }
+}
+
+export async function simplifyMerapiReport(
+  official: OfficialMerapiReport,
+  config: AiSimplifierConfig
+): Promise<SimplifiedExplanation> {
+  const cached = validatedExplanationCache.get(official.reportId)
+  if (cached) {
+    return cached
+  }
+
+  const baseUrl = config.baseUrl?.trim() ?? ''
+  const apiKey = config.apiKey?.trim() ?? ''
+  const model = config.model?.trim() ?? ''
+
+  if (!baseUrl || !apiKey || !model) {
+    return buildStaticFallbackExplanation(official, 'Konfigurasi endpoint AI server belum lengkap.')
+  }
+
+  if (!isValidAiBaseUrl(baseUrl)) {
+    return buildStaticFallbackExplanation(official, 'AI_BASE_URL tidak valid atau tidak aman.')
+  }
+
+  const client = new OpenAI({
+    baseURL: baseUrl,
+    apiKey,
+    timeout: AI_TIMEOUT_MS,
+    maxRetries: 0
+  })
+
+  const technicalPrompt = [
+    `Status Resmi Terkunci (referensi saja, jangan diubah): ${official.activityStatusLabel}`,
+    'Ringkas uraian teknis pengamatan berikut menjadi 3-5 poin bahasa sehari-hari:',
+    `- Pengamatan visual: ${official.technicalNarration.visual}`,
+    `- Keterangan visual lainnya: ${official.technicalNarration.visualOther}`,
+    `- Kondisi cuaca/klimatologi: ${official.technicalNarration.climatology}`,
+    `- Catatan kegempaan:\n${official.technicalNarration.seismicity.map((item) => `  * ${item}`).join('\n')}`
+  ].join('\n')
+
+  try {
+    const completion = await client.chat.completions.create(
+      {
+        model,
+        temperature: 0.2,
+        max_tokens: 650,
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: technicalPrompt }
+        ]
+      },
+      {
+        signal: AbortSignal.timeout(AI_TIMEOUT_MS)
+      }
+    )
+
+    const rawContent = completion.choices?.[0]?.message?.content ?? ''
+    const check = validateAiExplanation(rawContent, official)
+
+    if (!check.ok) {
+      return buildStaticFallbackExplanation(official, check.reason)
+    }
+
+    const validExplanation: SimplifiedExplanation = {
+      reportId: official.reportId,
+      source: 'ai',
+      fallbackReason: null,
+      notice: null,
+      points: check.points,
+      generatedAtIso: new Date().toISOString()
+    }
+
+    validatedExplanationCache.set(official.reportId, validExplanation)
+    return validExplanation
+  } catch (err) {
+    const isTimeout =
+      err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+    return buildStaticFallbackExplanation(
+      official,
+      isTimeout
+        ? 'Layanan AI melebihi batas waktu 10 detik.'
+        : 'Layanan AI sementara tidak dapat dihubungi.'
+    )
+  }
+}
