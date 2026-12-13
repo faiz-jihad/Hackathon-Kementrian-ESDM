@@ -10,9 +10,13 @@ import {
 } from '../server/utils/aiGuardrail.ts'
 import {
   classifyReasoningEffortRejection,
+  extractAllowedReasoningEffortsFromError,
   inferInitialReasoningEffort,
   isAiTimeoutError,
+  parseModelCatalogReasoningMetadata,
+  rankReasoningEfforts,
   resetAiExplanationCacheForTesting,
+  selectLowestReasoningEfforts,
   simplifyMerapiReport
 } from '../server/utils/aiSimplifier.ts'
 import { buildStaticFallbackExplanation } from '../server/utils/fallbackTemplates.ts'
@@ -1009,7 +1013,7 @@ test('simplifyMerapiReport dynamically adapts reasoning_effort across 3-step dow
     observations: buildValidObservationPoints()
   })
 
-  // Case 1: Hybrid model rejects 'none' -> downgrades to 'low', succeeds, and caches 'low'.
+  // Case 1: Hybrid model rejects 'none' -> downgrades to 'minimal', succeeds, and caches 'minimal'.
   const hybridEfforts = []
   const hybridClient = () => ({
     chat: {
@@ -1037,7 +1041,7 @@ test('simplifyMerapiReport dynamically adapts reasoning_effort across 3-step dow
     createClient: hybridClient
   })
   assert.equal(firstHybrid.source, 'ai')
-  assert.deepEqual(hybridEfforts, ['none', 'low'])
+  assert.deepEqual(hybridEfforts, ['none', 'minimal'])
 
   const secondHybrid = await simplifyMerapiReport(
     { ...officialSample, reportId: 'MER-202612130600' },
@@ -1045,18 +1049,26 @@ test('simplifyMerapiReport dynamically adapts reasoning_effort across 3-step dow
     { createClient: hybridClient }
   )
   assert.equal(secondHybrid.source, 'ai')
-  assert.deepEqual(hybridEfforts, ['none', 'low', 'low'])
+  assert.deepEqual(hybridEfforts, ['none', 'minimal', 'minimal'])
 
-  // Case 2: 3-step downgrade ('none' -> 'low' -> omitted) when both values are rejected.
+  // Case 2: 4-step downgrade ('none' -> 'minimal' -> 'low' -> omitted) when all values are rejected.
   resetAiExplanationCacheForTesting()
-  const threeStepEfforts = []
-  const threeStepClient = () => ({
+  const multiStepEfforts = []
+  const multiStepClient = () => ({
     chat: {
       completions: {
         create: async (body) => {
-          threeStepEfforts.push(Object.hasOwn(body, 'reasoning_effort') ? body.reasoning_effort : 'omitted')
-          if (body.reasoning_effort === 'none' || body.reasoning_effort === 'low') {
-            const err = new Error(`Value '${body.reasoning_effort}' is not supported for reasoning_effort`)
+          multiStepEfforts.push(
+            Object.hasOwn(body, 'reasoning_effort') ? body.reasoning_effort : 'omitted'
+          )
+          if (
+            body.reasoning_effort === 'none' ||
+            body.reasoning_effort === 'minimal' ||
+            body.reasoning_effort === 'low'
+          ) {
+            const err = new Error(
+              `Value '${body.reasoning_effort}' is not supported for reasoning_effort`
+            )
             err.status = 422
             throw err
           }
@@ -1066,25 +1078,25 @@ test('simplifyMerapiReport dynamically adapts reasoning_effort across 3-step dow
     }
   })
 
-  const threeStepConfig = {
+  const multiStepConfig = {
     baseUrl: 'https://ai.example/v1',
     apiKey: 'test-key',
     model: 'deepseek-v3-thinking'
   }
 
-  const firstThreeStep = await simplifyMerapiReport(officialSample, threeStepConfig, {
-    createClient: threeStepClient
+  const firstMultiStep = await simplifyMerapiReport(officialSample, multiStepConfig, {
+    createClient: multiStepClient
   })
-  assert.equal(firstThreeStep.source, 'ai')
-  assert.deepEqual(threeStepEfforts, ['none', 'low', 'omitted'])
+  assert.equal(firstMultiStep.source, 'ai')
+  assert.deepEqual(multiStepEfforts, ['none', 'minimal', 'low', 'omitted'])
 
-  const secondThreeStep = await simplifyMerapiReport(
+  const secondMultiStep = await simplifyMerapiReport(
     { ...officialSample, reportId: 'MER-202612130601' },
-    threeStepConfig,
-    { createClient: threeStepClient }
+    multiStepConfig,
+    { createClient: multiStepClient }
   )
-  assert.equal(secondThreeStep.source, 'ai')
-  assert.deepEqual(threeStepEfforts, ['none', 'low', 'omitted', 'omitted'])
+  assert.equal(secondMultiStep.source, 'ai')
+  assert.deepEqual(multiStepEfforts, ['none', 'minimal', 'low', 'omitted', 'omitted'])
 
   // Case 3: Low-reasoning model ('low' -> omitted).
   resetAiExplanationCacheForTesting()
@@ -1254,7 +1266,7 @@ test('simplifyMerapiReport dynamically adapts reasoning_effort across 3-step dow
   )
   assert.equal(keptModelAttempts, 1)
 
-  // 'deepseek-cap-1' should still be cached at 'low' (1 call instead of 2) after refreshing 'deepseek-cap-2'.
+  // 'deepseek-cap-1' should still be cached at 'minimal' (1 call instead of 2) after refreshing 'deepseek-cap-2'.
   await simplifyMerapiReport(
     { ...officialSample, reportId: 'MER-CACHE-CHECK-1' },
     { baseUrl: 'https://ai.example/v1', apiKey: 'k', model: 'deepseek-cap-1' },
@@ -1264,7 +1276,7 @@ test('simplifyMerapiReport dynamically adapts reasoning_effort across 3-step dow
           completions: {
             create: async (body) => {
               evictedModelAttempts += 1
-              assert.equal(body.reasoning_effort, 'low')
+              assert.equal(body.reasoning_effort, 'minimal')
               return { choices: [{ message: { content: validPayload } }] }
             }
           }
@@ -1311,4 +1323,418 @@ test('simplifyMerapiReport dynamically adapts reasoning_effort across 3-step dow
     }
   )
   assert.equal(cap3Reprobed, 2)
+})
+
+test('rankReasoningEfforts and selectLowestReasoningEfforts pick lowest and second-lowest efforts across diverse naming schemes', () => {
+  assert.deepEqual(
+    selectLowestReasoningEfforts(['max', 'xhigh', 'high', 'medium', 'low', 'minimal'], {
+      mandatory: true
+    }),
+    ['minimal', 'low']
+  )
+  assert.deepEqual(
+    selectLowestReasoningEfforts(['high', 'medium', 'none'], { mandatory: false }),
+    ['none', 'medium']
+  )
+  assert.deepEqual(
+    selectLowestReasoningEfforts(['high', 'medium', 'none'], { mandatory: true }),
+    ['medium', 'high']
+  )
+  assert.deepEqual(selectLowestReasoningEfforts(['xhigh', 'high', 'medium']), ['medium', 'high'])
+  assert.deepEqual(
+    selectLowestReasoningEfforts(['none', 'minimal', 'low', 'medium', 'high']),
+    ['none', 'minimal']
+  )
+  assert.deepEqual(selectLowestReasoningEfforts(['max', 'high', 'low', 'nano']), ['nano', 'low'])
+  assert.deepEqual(selectLowestReasoningEfforts(['off', 'brief', 'deep']), ['off', 'brief'])
+  assert.deepEqual(
+    selectLowestReasoningEfforts(['off', 'brief', 'deep'], { mandatory: true }),
+    ['brief', 'deep']
+  )
+  assert.deepEqual(rankReasoningEfforts(['high', 'low', 'LOW', '  ', 'medium']), [
+    'low',
+    'medium',
+    'high'
+  ])
+  assert.deepEqual(selectLowestReasoningEfforts(['tier1', 'tier2', 'tier3']), ['tier1', 'tier2'])
+})
+
+test('classifyReasoningEffortRejection and extractAllowedReasoningEffortsFromError handle mandatory reasoning and allowed-value enums', async () => {
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 400,
+      error: {
+        message: 'Reasoning is mandatory for this endpoint and cannot be disabled.',
+        code: 400
+      }
+    }),
+    'value_unsupported'
+  )
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 400,
+      param: 'temperature',
+      message: 'temperature is not supported for reasoning models'
+    }),
+    null
+  )
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 400,
+      message: 'Maximum context length exceeded including reasoning tokens'
+    }),
+    null
+  )
+
+  assert.deepEqual(
+    extractAllowedReasoningEffortsFromError({
+      status: 400,
+      message: "Invalid reasoning_effort 'none'. Value must be one of: 'medium', 'high'. Received 'none'"
+    }),
+    ['medium', 'high']
+  )
+  assert.deepEqual(
+    extractAllowedReasoningEffortsFromError({
+      status: 400,
+      error: {
+        message: 'Provider returned error',
+        metadata: {
+          raw: JSON.stringify({
+            error: {
+              message: 'Unsupported value; allowed values are minimal, low, or medium'
+            }
+          })
+        }
+      }
+    }),
+    ['minimal', 'low', 'medium']
+  )
+
+  resetAiExplanationCacheForTesting()
+  const validPayload = JSON.stringify({
+    guidance: buildValidGuidancePoints(),
+    observations: buildValidObservationPoints()
+  })
+  const tried = []
+  const result = await simplifyMerapiReport(
+    officialSample,
+    {
+      baseUrl: 'https://ai.example/v1',
+      apiKey: 'test-key',
+      model: 'deepseek-custom-enum'
+    },
+    {
+      createClient: () => ({
+        chat: {
+          completions: {
+            create: async (body) => {
+              tried.push(body.reasoning_effort ?? 'omitted')
+              if (body.reasoning_effort === 'none') {
+                const err = new Error(
+                  "Invalid reasoning_effort 'none'. Value must be one of: 'high', 'medium'. Received 'none'"
+                )
+                err.status = 400
+                throw err
+              }
+              if (body.reasoning_effort === 'medium') {
+                const err = new Error("Value 'medium' for reasoning_effort is not supported")
+                err.status = 400
+                throw err
+              }
+              return { choices: [{ message: { content: validPayload } }] }
+            }
+          }
+        }
+      })
+    }
+  )
+
+  assert.equal(result.source, 'ai')
+  assert.deepEqual(tried, ['none', 'medium', 'high'])
+})
+
+test('parseModelCatalogReasoningMetadata and fetchModelMetadata drive lowest-effort selection cleanly', async () => {
+  const catalog = parseModelCatalogReasoningMetadata({
+    data: [
+      {
+        id: 'meta/muse-ember-1.1:free',
+        supported_parameters: ['max_tokens', 'reasoning', 'reasoning_effort', 'temperature'],
+        reasoning: {
+          mandatory: true,
+          supported_efforts: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal'],
+          default_effort: 'max'
+        }
+      },
+      {
+        id: 'vendor/non-reasoning',
+        supported_parameters: ['max_tokens', 'temperature'],
+        reasoning: null
+      },
+      {
+        id: 'openai/gpt-4o-mini'
+      }
+    ]
+  })
+  assert.deepEqual(catalog.get('meta/muse-ember-1.1:free'), {
+    supportsReasoningEffort: true,
+    mandatory: true,
+    supportedEfforts: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal']
+  })
+  assert.deepEqual(catalog.get('vendor/non-reasoning'), {
+    supportsReasoningEffort: false,
+    mandatory: false,
+    supportedEfforts: []
+  })
+  assert.equal(catalog.get('openai/gpt-4o-mini'), null)
+
+  const validPayload = JSON.stringify({
+    guidance: buildValidGuidancePoints(),
+    observations: buildValidObservationPoints()
+  })
+
+  // Case A: Picks 'minimal' on attempt 1, falls back to second-lowest 'low' if 'minimal' is rejected.
+  resetAiExplanationCacheForTesting()
+  const effortsFromMetadata = []
+  const metaResult = await simplifyMerapiReport(
+    officialSample,
+    {
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'test-key',
+      model: 'meta/muse-ember-1.1:free'
+    },
+    {
+      fetchModelMetadata: async () => ({
+        supportsReasoningEffort: true,
+        mandatory: true,
+        supportedEfforts: ['max', 'xhigh', 'high', 'medium', 'low', 'minimal']
+      }),
+      createClient: () => ({
+        chat: {
+          completions: {
+            create: async (body) => {
+              effortsFromMetadata.push(body.reasoning_effort ?? 'omitted')
+              if (body.reasoning_effort === 'minimal') {
+                const err = new Error("Value 'minimal' for reasoning_effort is not supported")
+                err.status = 400
+                throw err
+              }
+              return { choices: [{ message: { content: validPayload } }] }
+            }
+          }
+        }
+      })
+    }
+  )
+  assert.equal(metaResult.source, 'ai')
+  assert.deepEqual(effortsFromMetadata, ['minimal', 'low'])
+
+  // Case B: Omits reasoning_effort when supportsReasoningEffort is false.
+  resetAiExplanationCacheForTesting()
+  const nonReasoningEfforts = []
+  const nonReasoningRes = await simplifyMerapiReport(
+    officialSample,
+    {
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'test-key',
+      model: 'vendor/non-reasoning'
+    },
+    {
+      fetchModelMetadata: async () => ({
+        supportsReasoningEffort: false,
+        mandatory: false,
+        supportedEfforts: []
+      }),
+      createClient: () => ({
+        chat: {
+          completions: {
+            create: async (body) => {
+              nonReasoningEfforts.push(
+                Object.hasOwn(body, 'reasoning_effort') ? body.reasoning_effort : 'omitted'
+              )
+              return { choices: [{ message: { content: validPayload } }] }
+            }
+          }
+        }
+      })
+    }
+  )
+  assert.equal(nonReasoningRes.source, 'ai')
+  assert.deepEqual(nonReasoningEfforts, ['omitted'])
+
+  // Case C: Metadata lookup error falls back gracefully to heuristics.
+  resetAiExplanationCacheForTesting()
+  const fallbackMetaEfforts = []
+  const fallbackMetaRes = await simplifyMerapiReport(
+    officialSample,
+    {
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'test-key',
+      model: 'o3-mini'
+    },
+    {
+      fetchModelMetadata: async () => {
+        throw new Error('Metadata service down')
+      },
+      createClient: () => ({
+        chat: {
+          completions: {
+            create: async (body) => {
+              fallbackMetaEfforts.push(body.reasoning_effort ?? 'omitted')
+              return { choices: [{ message: { content: validPayload } }] }
+            }
+          }
+        }
+      })
+    }
+  )
+  assert.equal(fallbackMetaRes.source, 'ai')
+  assert.deepEqual(fallbackMetaEfforts, ['low'])
+})
+
+test('simplifyMerapiReport recovers from empty content caused by reasoning token exhaustion', async () => {
+  const validPayload = JSON.stringify({
+    guidance: buildValidGuidancePoints(),
+    observations: buildValidObservationPoints()
+  })
+
+  // Case 1: Unknown reasoning model returns empty content at default effort -> steps down 'none' -> 'minimal'.
+  resetAiExplanationCacheForTesting()
+  const seenCalls = []
+  const unknownModelRes = await simplifyMerapiReport(
+    officialSample,
+    {
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'test-key',
+      model: 'vendor/new-mandatory-reasoning-model'
+    },
+    {
+      createClient: () => ({
+        chat: {
+          completions: {
+            create: async (body) => {
+              seenCalls.push({
+                effort: Object.hasOwn(body, 'reasoning_effort') ? body.reasoning_effort : 'omitted',
+                maxTokens: body.max_completion_tokens
+              })
+              if (!Object.hasOwn(body, 'reasoning_effort')) {
+                return {
+                  choices: [{ finish_reason: 'length', message: { content: null } }],
+                  usage: {
+                    completion_tokens: 1500,
+                    completion_tokens_details: { reasoning_tokens: 1498 }
+                  }
+                }
+              }
+              if (body.reasoning_effort === 'none') {
+                const err = new Error('Reasoning is mandatory for this endpoint and cannot be disabled.')
+                err.status = 400
+                throw err
+              }
+              return { choices: [{ finish_reason: 'stop', message: { content: validPayload } }] }
+            }
+          }
+        }
+      })
+    }
+  )
+  assert.equal(unknownModelRes.source, 'ai')
+  assert.deepEqual(seenCalls, [
+    { effort: 'omitted', maxTokens: 1500 },
+    { effort: 'none', maxTokens: 1500 },
+    { effort: 'minimal', maxTokens: 1500 }
+  ])
+
+  // Subsequent report uses cached 'minimal' directly without repeating truncation.
+  const cachedFollowUp = await simplifyMerapiReport(
+    { ...officialSample, reportId: 'MER-TRUNCATION-FOLLOWUP' },
+    {
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'test-key',
+      model: 'vendor/new-mandatory-reasoning-model'
+    },
+    {
+      createClient: () => ({
+        chat: {
+          completions: {
+            create: async (body) => {
+              seenCalls.push({
+                effort: Object.hasOwn(body, 'reasoning_effort') ? body.reasoning_effort : 'omitted',
+                maxTokens: body.max_completion_tokens
+              })
+              return { choices: [{ finish_reason: 'stop', message: { content: validPayload } }] }
+            }
+          }
+        }
+      })
+    }
+  )
+  assert.equal(cachedFollowUp.source, 'ai')
+  assert.deepEqual(seenCalls[3], { effort: 'minimal', maxTokens: 1500 })
+
+  // Case 2: Model at 'low' exhausts 1500 tokens on reasoning -> expands max_completion_tokens to 4000 and caches it.
+  resetAiExplanationCacheForTesting()
+  const expandedCalls = []
+  const expandedRes = await simplifyMerapiReport(
+    officialSample,
+    {
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'test-key',
+      model: 'o3-mini'
+    },
+    {
+      createClient: () => ({
+        chat: {
+          completions: {
+            create: async (body) => {
+              expandedCalls.push({
+                effort: body.reasoning_effort,
+                maxTokens: body.max_completion_tokens
+              })
+              if (body.max_completion_tokens === 1500) {
+                return {
+                  choices: [{ finish_reason: 'length', message: { content: null } }],
+                  usage: {
+                    completion_tokens: 1500,
+                    completion_tokens_details: { reasoning_tokens: 1498 }
+                  }
+                }
+              }
+              return { choices: [{ finish_reason: 'stop', message: { content: validPayload } }] }
+            }
+          }
+        }
+      })
+    }
+  )
+  assert.equal(expandedRes.source, 'ai')
+  assert.deepEqual(expandedCalls, [
+    { effort: 'low', maxTokens: 1500 },
+    { effort: 'low', maxTokens: 4000 }
+  ])
+
+  const secondExpandedRes = await simplifyMerapiReport(
+    { ...officialSample, reportId: 'MER-EXPANDED-FOLLOWUP' },
+    {
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'test-key',
+      model: 'o3-mini'
+    },
+    {
+      createClient: () => ({
+        chat: {
+          completions: {
+            create: async (body) => {
+              expandedCalls.push({
+                effort: body.reasoning_effort,
+                maxTokens: body.max_completion_tokens
+              })
+              return { choices: [{ finish_reason: 'stop', message: { content: validPayload } }] }
+            }
+          }
+        }
+      })
+    }
+  )
+  assert.equal(secondExpandedRes.source, 'ai')
+  assert.deepEqual(expandedCalls[2], { effort: 'low', maxTokens: 4000 })
 })

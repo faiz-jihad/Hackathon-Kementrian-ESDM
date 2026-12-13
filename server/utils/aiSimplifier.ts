@@ -24,9 +24,106 @@ const HYBRID_REASONING_MODEL_PATTERN =
 const REASONING_PARAM_NAME_PATTERN = /^reasoning(?:[._]?effort)?$/i
 const MAX_COMPLETION_TOKENS_PARAM_PATTERN = /^max_completion_tokens$/i
 const MAX_COMPLETION_TOKENS = 1500
+const REASONING_EXPANDED_MAX_COMPLETION_TOKENS = 4000
 const LEGACY_MAX_TOKENS_KEY = 'max_tokens'
+const MODEL_CATALOG_SUCCESS_TTL_MS = 10 * 60 * 1000
+const MODEL_CATALOG_FAILURE_TTL_MS = 60 * 1000
+const MODEL_CATALOG_TIMEOUT_MAX_MS = 1500
+const MODEL_CATALOG_TIMEOUT_MIN_MS = 200
+const MAX_MODEL_CATALOG_ENTRIES = 10
 
-export type DynamicReasoningEffort = 'none' | 'low'
+export const KNOWN_REASONING_EFFORT_ORDER = [
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max'
+] as const
+
+export type DynamicReasoningEffort = string
+
+const REASONING_EFFORT_RANK_TABLE: Record<string, number> = {
+  none: 0,
+  off: 0,
+  disabled: 0,
+  zero: 0,
+  '0': 0,
+  no: 0,
+  minimal: 1,
+  min: 1,
+  minimum: 1,
+  lowest: 1,
+  tiny: 1,
+  very_low: 1,
+  xlow: 1,
+  low: 2,
+  light: 2,
+  fast: 2,
+  small: 2,
+  brief: 2,
+  medium: 3,
+  med: 3,
+  moderate: 3,
+  normal: 3,
+  balanced: 3,
+  standard: 3,
+  default: 3,
+  high: 4,
+  deep: 4,
+  heavy: 4,
+  large: 4,
+  xhigh: 5,
+  very_high: 5,
+  extra_high: 5,
+  higher: 5,
+  max: 6,
+  maximum: 6,
+  highest: 6,
+  ultra: 6
+}
+
+const MANDATORY_REASONING_PATTERN =
+  /\breasoning\b.{0,40}\b(?:mandatory|required|cannot be disabled|can't be disabled|must be enabled)\b/i
+
+const ALLOWED_EFFORT_STOPWORDS = new Set([
+  'or',
+  'and',
+  'is',
+  'are',
+  'for',
+  'of',
+  'the',
+  'a',
+  'an',
+  'value',
+  'values',
+  'effort',
+  'efforts',
+  'reasoning',
+  'reasoning_effort',
+  'reasoningeffort',
+  'null',
+  'string',
+  'enum',
+  'received',
+  'got',
+  'invalid',
+  'unsupported',
+  'one',
+  'be',
+  'must',
+  'allowed',
+  'supported',
+  'valid',
+  'expected',
+  'parameter',
+  'param',
+  'field',
+  'model',
+  'this'
+])
 
 const SYSTEM_PROMPT = [
   'Anda adalah asisten penyederhana bahasa resmi vulkanologi menjadi bahasa Indonesia sehari-hari yang jelas untuk warga sekitar Gunung Merapi, termasuk penyandang Tuli dan netra.',
@@ -42,16 +139,30 @@ const SYSTEM_PROMPT = [
 const MAX_EXPLANATION_CACHE_ENTRIES = 50
 const MAX_MODEL_CAPABILITY_ENTRIES = 50
 const MIN_RETRY_BUDGET_MS = 500
+interface ModelCatalogCacheEntry {
+  models: Map<string, ModelReasoningMetadata | null> | null
+  expiresAtMs: number
+}
+
 const validatedExplanationCache = new Map<string, SimplifiedExplanation>()
 const inFlightSimplifications = new Map<string, Promise<SimplifiedExplanation>>()
 const modelReasoningEffortCache = new Map<string, DynamicReasoningEffort | null>()
 const modelLegacyMaxTokensCache = new Set<string>()
+const modelExpandedMaxTokensCache = new Set<string>()
+const modelCatalogCache = new Map<string, ModelCatalogCacheEntry>()
+const inFlightModelCatalogFetches = new Map<
+  string,
+  Promise<Map<string, ModelReasoningMetadata | null> | null>
+>()
 
 export function resetAiExplanationCacheForTesting(): void {
   validatedExplanationCache.clear()
   inFlightSimplifications.clear()
   modelReasoningEffortCache.clear()
   modelLegacyMaxTokensCache.clear()
+  modelExpandedMaxTokensCache.clear()
+  modelCatalogCache.clear()
+  inFlightModelCatalogFetches.clear()
 }
 
 export interface AiSimplifierConfig {
@@ -60,15 +171,36 @@ export interface AiSimplifierConfig {
   model: string
 }
 
+export interface ModelReasoningMetadata {
+  supportsReasoningEffort: boolean
+  mandatory: boolean
+  supportedEfforts: string[]
+}
+
+export interface AiChatCompletion {
+  choices?: Array<{
+    finish_reason?: string | null
+    message?: {
+      content?: string | null
+      reasoning?: string | null
+      reasoning_details?: unknown
+    } | null
+  }>
+  usage?: {
+    completion_tokens?: number
+    completion_tokens_details?: {
+      reasoning_tokens?: number
+    } | null
+  } | null
+}
+
 export interface AiChatClient {
   chat: {
     completions: {
       create: (
         body: ChatCompletionCreateParamsNonStreaming,
         options?: { signal?: AbortSignal }
-      ) => Promise<{
-        choices?: Array<{ message?: { content?: string | null } | null }>
-      }>
+      ) => Promise<AiChatCompletion>
     }
   }
 }
@@ -82,6 +214,329 @@ export interface SimplifyOptions {
     timeout: number
     maxRetries: number
   }) => AiChatClient
+  fetchModelMetadata?: (params: {
+    baseUrl: string
+    apiKey: string
+    model: string
+    signal: AbortSignal
+  }) => Promise<ModelReasoningMetadata | null>
+}
+
+function normalizeEffortToken(effort: string): string {
+  return effort.trim().toLowerCase().replace(/[\s-]+/g, '_')
+}
+
+function getReasoningEffortRank(effort: string): number | undefined {
+  return REASONING_EFFORT_RANK_TABLE[normalizeEffortToken(effort)]
+}
+
+/**
+ * Rank reasoning effort names from lowest reasoning cost to highest.
+ * Handles ascending, descending, partial, and custom model-specific effort names.
+ */
+export function rankReasoningEfforts(
+  efforts: readonly string[],
+  options?: { mandatory?: boolean }
+): string[] {
+  const deduped: string[] = []
+  const seen = new Set<string>()
+  const mandatory = options?.mandatory === true
+
+  for (const raw of efforts) {
+    if (typeof raw !== 'string') {
+      continue
+    }
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      continue
+    }
+    const normalized = trimmed.toLowerCase()
+    if (seen.has(normalized)) {
+      continue
+    }
+    const knownRank = getReasoningEffortRank(trimmed)
+    if (mandatory && knownRank === 0) {
+      continue
+    }
+    seen.add(normalized)
+    deduped.push(trimmed)
+  }
+
+  if (deduped.length <= 1) {
+    return deduped
+  }
+
+  let firstKnownRank: number | undefined
+  let lastKnownRank: number | undefined
+  for (const item of deduped) {
+    const rank = getReasoningEffortRank(item)
+    if (rank !== undefined) {
+      if (firstKnownRank === undefined) {
+        firstKnownRank = rank
+      }
+      lastKnownRank = rank
+    }
+  }
+
+  const oriented =
+    firstKnownRank !== undefined && lastKnownRank !== undefined && firstKnownRank > lastKnownRank
+      ? [...deduped].reverse()
+      : [...deduped]
+
+  const knownRanks = oriented.map((item) => getReasoningEffortRank(item))
+  const hasAnyKnown = knownRanks.some((r) => r !== undefined)
+
+  const effectiveRanks = oriented.map((_item, idx) => {
+    const known = knownRanks[idx]
+    if (known !== undefined) {
+      return known
+    }
+    if (!hasAnyKnown) {
+      return idx
+    }
+    let prevKnown: number | undefined
+    for (let p = idx - 1; p >= 0; p -= 1) {
+      if (knownRanks[p] !== undefined) {
+        prevKnown = knownRanks[p]
+        break
+      }
+    }
+    let nextKnown: number | undefined
+    for (let n = idx + 1; n < knownRanks.length; n += 1) {
+      if (knownRanks[n] !== undefined) {
+        nextKnown = knownRanks[n]
+        break
+      }
+    }
+    if (prevKnown !== undefined && nextKnown !== undefined) {
+      return (prevKnown + nextKnown) / 2
+    }
+    if (nextKnown !== undefined) {
+      return nextKnown - 0.5
+    }
+    if (prevKnown !== undefined) {
+      return prevKnown + 0.5
+    }
+    return idx
+  })
+
+  return oriented
+    .map((value, idx) => ({ value, rank: effectiveRanks[idx] ?? idx }))
+    .sort((a, b) => a.rank - b.rank)
+    .map((entry) => entry.value)
+}
+
+/** Select up to `maxCandidates` (default 2) lowest-effort reasoning candidates. */
+export function selectLowestReasoningEfforts(
+  efforts: readonly string[],
+  options?: { mandatory?: boolean; maxCandidates?: number }
+): string[] {
+  const maxCandidates = Math.max(0, options?.maxCandidates ?? 2)
+  return rankReasoningEfforts(efforts, { mandatory: options?.mandatory }).slice(0, maxCandidates)
+}
+
+export function parseModelCatalogReasoningMetadata(
+  payload: unknown
+): Map<string, ModelReasoningMetadata | null> {
+  const result = new Map<string, ModelReasoningMetadata | null>()
+  const entries = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object' && Array.isArray((payload as { data?: unknown }).data)
+      ? (payload as { data: unknown[] }).data
+      : []
+
+  for (const rawEntry of entries) {
+    if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+      continue
+    }
+    const entry = rawEntry as Record<string, unknown>
+    const id = typeof entry.id === 'string' ? entry.id.trim() : ''
+    if (!id) {
+      continue
+    }
+
+    const hasSupportedParams = Array.isArray(entry.supported_parameters)
+    const rawReasoning = entry.reasoning
+    const hasReasoningObj =
+      rawReasoning !== null && typeof rawReasoning === 'object' && !Array.isArray(rawReasoning)
+    const hasExplicitNullReasoningWithParams =
+      Object.hasOwn(entry, 'reasoning') && rawReasoning === null && hasSupportedParams
+
+    if (!hasSupportedParams && !hasReasoningObj && !hasExplicitNullReasoningWithParams) {
+      result.set(id, null)
+      continue
+    }
+
+    const supportedParams = hasSupportedParams
+      ? (entry.supported_parameters as unknown[])
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .map((item) => item.trim().toLowerCase())
+      : []
+
+    const reasoningObj = hasReasoningObj ? (rawReasoning as Record<string, unknown>) : null
+    const supportedEfforts =
+      reasoningObj && Array.isArray(reasoningObj.supported_efforts)
+        ? reasoningObj.supported_efforts
+            .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+            .map((item) => item.trim())
+        : []
+
+    const mandatory = reasoningObj?.mandatory === true
+    const hasReasoningEffortParam = supportedParams.includes('reasoning_effort')
+    const supportsReasoningEffort = supportedEfforts.length > 0 || hasReasoningEffortParam
+
+    result.set(id, {
+      supportsReasoningEffort,
+      mandatory,
+      supportedEfforts
+    })
+  }
+
+  return result
+}
+
+function setModelCatalogCacheEntry(
+  normalizedBaseUrl: string,
+  models: Map<string, ModelReasoningMetadata | null> | null,
+  ttlMs: number
+): void {
+  if (modelCatalogCache.has(normalizedBaseUrl)) {
+    modelCatalogCache.delete(normalizedBaseUrl)
+  } else if (modelCatalogCache.size >= MAX_MODEL_CATALOG_ENTRIES) {
+    const oldestKey = modelCatalogCache.keys().next().value
+    if (oldestKey) {
+      modelCatalogCache.delete(oldestKey)
+    }
+  }
+  modelCatalogCache.set(normalizedBaseUrl, {
+    models,
+    expiresAtMs: Date.now() + ttlMs
+  })
+}
+
+async function fetchModelsCatalog(params: {
+  baseUrl: string
+  apiKey: string
+  model: string
+  target: string
+  reportId: string
+  timeoutMs: number
+}): Promise<Map<string, ModelReasoningMetadata | null> | null> {
+  const normalizedBaseUrl = params.baseUrl.replace(/\/+$/, '')
+  const cached = modelCatalogCache.get(normalizedBaseUrl)
+  if (cached && cached.expiresAtMs > Date.now()) {
+    return cached.models
+  }
+
+  const existingInFlight = inFlightModelCatalogFetches.get(normalizedBaseUrl)
+  if (existingInFlight) {
+    return existingInFlight
+  }
+
+  const promise = (async (): Promise<Map<string, ModelReasoningMetadata | null> | null> => {
+    try {
+      const response = await fetch(`${normalizedBaseUrl}/models`, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${params.apiKey}`
+        },
+        signal: AbortSignal.timeout(params.timeoutMs)
+      })
+      if (!response.ok) {
+        logExternalEvent({
+          level: 'debug',
+          service: 'ai',
+          event: 'model_metadata_unavailable',
+          status: response.status,
+          meta: {
+            target: params.target,
+            model: params.model,
+            reportId: params.reportId
+          }
+        })
+        setModelCatalogCacheEntry(normalizedBaseUrl, null, MODEL_CATALOG_FAILURE_TTL_MS)
+        return null
+      }
+      const payload = await response.json()
+      const parsed = parseModelCatalogReasoningMetadata(payload)
+      const ttlMs = parsed.size > 0 ? MODEL_CATALOG_SUCCESS_TTL_MS : MODEL_CATALOG_FAILURE_TTL_MS
+      setModelCatalogCacheEntry(normalizedBaseUrl, parsed, ttlMs)
+      return parsed
+    } catch (err) {
+      logExternalEvent({
+        level: 'debug',
+        service: 'ai',
+        event: 'model_metadata_unavailable',
+        meta: {
+          target: params.target,
+          model: params.model,
+          reportId: params.reportId,
+          ...extractErrorDetails(err)
+        }
+      })
+      setModelCatalogCacheEntry(normalizedBaseUrl, null, MODEL_CATALOG_FAILURE_TTL_MS)
+      return null
+    } finally {
+      inFlightModelCatalogFetches.delete(normalizedBaseUrl)
+    }
+  })()
+
+  inFlightModelCatalogFetches.set(normalizedBaseUrl, promise)
+  return promise
+}
+
+async function resolveModelReasoningMetadata(params: {
+  baseUrl: string
+  apiKey: string
+  model: string
+  target: string
+  reportId: string
+  remainingBudgetMs: number
+  options: SimplifyOptions
+}): Promise<ModelReasoningMetadata | null> {
+  if (params.options.createClient && !params.options.fetchModelMetadata) {
+    return null
+  }
+
+  const metadataTimeoutMs = Math.min(
+    MODEL_CATALOG_TIMEOUT_MAX_MS,
+    Math.max(MODEL_CATALOG_TIMEOUT_MIN_MS, Math.floor(params.remainingBudgetMs / 3))
+  )
+
+  if (params.options.fetchModelMetadata) {
+    try {
+      return await params.options.fetchModelMetadata({
+        baseUrl: params.baseUrl,
+        apiKey: params.apiKey,
+        model: params.model,
+        signal: AbortSignal.timeout(metadataTimeoutMs)
+      })
+    } catch (err) {
+      logExternalEvent({
+        level: 'debug',
+        service: 'ai',
+        event: 'model_metadata_unavailable',
+        meta: {
+          target: params.target,
+          model: params.model,
+          reportId: params.reportId,
+          ...extractErrorDetails(err)
+        }
+      })
+      return null
+    }
+  }
+
+  const catalog = await fetchModelsCatalog({
+    baseUrl: params.baseUrl,
+    apiKey: params.apiKey,
+    model: params.model,
+    target: params.target,
+    reportId: params.reportId,
+    timeoutMs: metadataTimeoutMs
+  })
+  return catalog?.get(params.model) ?? null
 }
 
 function buildExplanationCacheKey(official: OfficialMerapiReport): string {
@@ -194,6 +649,104 @@ function extractApiParamRejectionContext(
   }
 }
 
+function isMandatoryReasoningRejection(err: unknown): boolean {
+  return collectErrorTextSources(err).some((text) => MANDATORY_REASONING_PATTERN.test(text))
+}
+
+function collectErrorTextSources(err: unknown): string[] {
+  if (!err || typeof err !== 'object') {
+    return typeof err === 'string' && err.trim() ? [err.trim()] : []
+  }
+  const errObj = err as {
+    message?: unknown
+    error?: {
+      message?: unknown
+      metadata?: { raw?: unknown } | null
+    } | null
+  }
+  const nestedError = errObj.error && typeof errObj.error === 'object' ? errObj.error : null
+  const rawMetadata =
+    nestedError?.metadata && typeof nestedError.metadata === 'object'
+      ? nestedError.metadata.raw
+      : undefined
+
+  const sources = [errObj.message, nestedError?.message, rawMetadata].filter(
+    (item): item is string => typeof item === 'string' && item.trim().length > 0
+  )
+
+  if (typeof rawMetadata === 'string' && rawMetadata.trim().startsWith('{')) {
+    try {
+      const parsedRaw = JSON.parse(rawMetadata) as {
+        message?: unknown
+        error?: { message?: unknown } | null
+      }
+      if (typeof parsedRaw?.message === 'string' && parsedRaw.message.trim()) {
+        sources.push(parsedRaw.message)
+      }
+      if (typeof parsedRaw?.error?.message === 'string' && parsedRaw.error.message.trim()) {
+        sources.push(parsedRaw.error.message)
+      }
+    } catch {
+      // Ignore non-JSON raw metadata.
+    }
+  }
+
+  return sources
+}
+
+const ALLOWED_VALUES_PHRASE_PATTERN =
+  /\b(?:must be one of|one of|allowed values|supported values|valid values|expected(?:\s+one of)?)(?:\s+(?:are|include|for\s+[a-z0-9_.-]+))?\s*[:=]?\s*/gi
+const QUOTED_EFFORT_TOKEN_PATTERN = /'([^']{1,30})'|"([^"]{1,30})"|`([^`]{1,30})`/g
+const VALID_EFFORT_TOKEN_PATTERN = /^[a-z0-9][a-z0-9_-]{0,23}$/i
+
+/** Extract allowed reasoning effort values from provider 400/422 error messages, ranked lowest-first. */
+export function extractAllowedReasoningEffortsFromError(err: unknown): string[] {
+  const sources = collectErrorTextSources(err)
+  if (sources.length === 0) {
+    return []
+  }
+
+  const collected: string[] = []
+  for (const source of sources) {
+    ALLOWED_VALUES_PHRASE_PATTERN.lastIndex = 0
+    for (const match of source.matchAll(ALLOWED_VALUES_PHRASE_PATTERN)) {
+      const startIdx = (match.index ?? 0) + match[0].length
+      const bounded = source.slice(startIdx, startIdx + 200)
+      const stopMatch = /(?:\.(?!\d)\s|\n|;|\b(?:received|got)\b)/i.exec(bounded)
+      const clause = stopMatch ? bounded.slice(0, stopMatch.index) : bounded
+
+      const quotedTokens: string[] = []
+      QUOTED_EFFORT_TOKEN_PATTERN.lastIndex = 0
+      for (const qMatch of clause.matchAll(QUOTED_EFFORT_TOKEN_PATTERN)) {
+        const token = qMatch[1] ?? qMatch[2] ?? qMatch[3] ?? ''
+        if (token) {
+          quotedTokens.push(token)
+        }
+      }
+
+      const rawTokens =
+        quotedTokens.length > 0 ? quotedTokens : clause.split(/[\s,|/\[\](){}"']+/)
+
+      for (const rawToken of rawTokens) {
+        const cleaned = rawToken.trim().replace(/\.+$/, '')
+        if (!cleaned || !VALID_EFFORT_TOKEN_PATTERN.test(cleaned)) {
+          continue
+        }
+        const lower = cleaned.toLowerCase()
+        if (ALLOWED_EFFORT_STOPWORDS.has(lower)) {
+          continue
+        }
+        if (/^\d+$/.test(cleaned) && cleaned !== '0') {
+          continue
+        }
+        collected.push(cleaned)
+      }
+    }
+  }
+
+  return rankReasoningEfforts(collected)
+}
+
 /** Detect HTTP 400/422 errors caused by unsupported reasoning_effort parameter or value. */
 export function classifyReasoningEffortRejection(
   err: unknown
@@ -204,6 +757,10 @@ export function classifyReasoningEffortRejection(
   }
 
   const { explicitParam, normalizedCodes, parts } = ctx
+  if (MANDATORY_REASONING_PATTERN.test(parts)) {
+    return 'value_unsupported'
+  }
+
   const mentionsReasoningParam =
     (explicitParam && REASONING_PARAM_NAME_PATTERN.test(explicitParam.trim())) ||
     /\breasoning(?:[._\s-]?effort|\s+param(?:eter)?)\b|\breasoningeffort\b/i.test(parts)
@@ -232,7 +789,7 @@ export function classifyReasoningEffortRejection(
 
   if (
     /\b(?:value|enum|allowed|supported values|must be one of|expected)\b/.test(parts) ||
-    /['"]?(?:none|low|medium|high|minimal)['"]?\s+(?:is\s+)?(?:not supported|unsupported|invalid)|(?:not supported|unsupported|invalid)\s+(?:value\s+)?['"]?(?:none|low|medium|high|minimal)['"]?/.test(
+    /['"]?(?:none|minimal|low|medium|high|xhigh|max)['"]?\s+(?:is\s+)?(?:not supported|unsupported|invalid)|(?:not supported|unsupported|invalid)\s+(?:value\s+)?['"]?(?:none|minimal|low|medium|high|xhigh|max)['"]?/.test(
       parts
     )
   ) {
@@ -262,16 +819,16 @@ function isMaxCompletionTokensRejection(err: unknown): boolean {
   )
 }
 
-function rememberLegacyMaxTokensModel(capabilityKey: string): void {
-  if (modelLegacyMaxTokensCache.has(capabilityKey)) {
-    modelLegacyMaxTokensCache.delete(capabilityKey)
-  } else if (modelLegacyMaxTokensCache.size >= MAX_MODEL_CAPABILITY_ENTRIES) {
-    const oldestKey = modelLegacyMaxTokensCache.values().next().value
+function rememberBoundedModelFlag(cache: Set<string>, capabilityKey: string): void {
+  if (cache.has(capabilityKey)) {
+    cache.delete(capabilityKey)
+  } else if (cache.size >= MAX_MODEL_CAPABILITY_ENTRIES) {
+    const oldestKey = cache.values().next().value
     if (oldestKey) {
-      modelLegacyMaxTokensCache.delete(oldestKey)
+      cache.delete(oldestKey)
     }
   }
-  modelLegacyMaxTokensCache.add(capabilityKey)
+  cache.add(capabilityKey)
 }
 
 function buildCompletionRequestBody(options: {
@@ -279,10 +836,11 @@ function buildCompletionRequestBody(options: {
   technicalPrompt: string
   reasoningEffort: DynamicReasoningEffort | undefined
   useLegacyMaxTokens: boolean
+  maxTokens: number
 }): ChatCompletionCreateParamsNonStreaming {
   const tokenLimitFields = options.useLegacyMaxTokens
-    ? { [LEGACY_MAX_TOKENS_KEY]: MAX_COMPLETION_TOKENS }
-    : { max_completion_tokens: MAX_COMPLETION_TOKENS }
+    ? { [LEGACY_MAX_TOKENS_KEY]: options.maxTokens }
+    : { max_completion_tokens: options.maxTokens }
 
   return {
     model: options.model,
@@ -296,6 +854,82 @@ function buildCompletionRequestBody(options: {
   } as ChatCompletionCreateParamsNonStreaming
 }
 
+function isEmptyReasoningTruncatedCompletion(completion: AiChatCompletion): boolean {
+  const choice = completion.choices?.[0]
+  const message = choice?.message
+  const content = typeof message?.content === 'string' ? message.content.trim() : ''
+  if (content.length > 0) {
+    return false
+  }
+
+  const finishReason =
+    typeof choice?.finish_reason === 'string' ? choice.finish_reason.toLowerCase() : ''
+  const reasoningTokens = completion.usage?.completion_tokens_details?.reasoning_tokens ?? 0
+  const hasReasoningText =
+    typeof message?.reasoning === 'string' && message.reasoning.trim().length > 0
+  const hasReasoningDetails = Array.isArray(message?.reasoning_details)
+    ? message.reasoning_details.length > 0
+    : Boolean(message?.reasoning_details)
+
+  return finishReason === 'length' || reasoningTokens > 0 || hasReasoningText || hasReasoningDetails
+}
+
+const NO_CANDIDATE = Symbol('no_candidate')
+
+function effortKey(effort: DynamicReasoningEffort | undefined): string {
+  return effort ?? ''
+}
+
+function popNextUntriedCandidate(
+  queue: Array<DynamicReasoningEffort | undefined>,
+  triedEfforts: Set<string>
+): DynamicReasoningEffort | undefined | typeof NO_CANDIDATE {
+  while (queue.length > 0) {
+    const candidate = queue.shift()
+    if (!triedEfforts.has(effortKey(candidate))) {
+      return candidate
+    }
+  }
+  return NO_CANDIDATE
+}
+
+function buildInitialEffortQueue(
+  model: string,
+  capabilityKey: string,
+  metadata: ModelReasoningMetadata | null
+): Array<DynamicReasoningEffort | undefined> {
+  if (modelReasoningEffortCache.has(capabilityKey)) {
+    return [modelReasoningEffortCache.get(capabilityKey) ?? undefined]
+  }
+
+  if (metadata) {
+    if (!metadata.supportsReasoningEffort) {
+      return [undefined]
+    }
+    if (metadata.supportedEfforts.length > 0) {
+      return [
+        ...selectLowestReasoningEfforts(metadata.supportedEfforts, {
+          mandatory: metadata.mandatory,
+          maxCandidates: 2
+        }),
+        undefined
+      ]
+    }
+    return metadata.mandatory
+      ? ['minimal', 'low', undefined]
+      : ['none', 'minimal', 'low', undefined]
+  }
+
+  const inferred = inferInitialReasoningEffort(model)
+  if (inferred === 'none') {
+    return ['none', 'minimal', 'low', undefined]
+  }
+  if (inferred === 'low') {
+    return ['low', undefined]
+  }
+  return [undefined]
+}
+
 async function requestAiCompletion(options: {
   client: AiChatClient
   model: string
@@ -305,24 +939,34 @@ async function requestAiCompletion(options: {
   reportId: string
   effectiveTimeoutMs: number
   startedAtMs: number
+  effortQueue: Array<DynamicReasoningEffort | undefined>
   requestState: {
     currentEffort: DynamicReasoningEffort | undefined
     lastAttemptSignal: AbortSignal | null
   }
-}): Promise<Awaited<ReturnType<AiChatClient['chat']['completions']['create']>>> {
+}): Promise<AiChatCompletion> {
   let useLegacyMaxTokens = modelLegacyMaxTokensCache.has(options.capabilityKey)
+  let maxTokens = modelExpandedMaxTokensCache.has(options.capabilityKey)
+    ? REASONING_EXPANDED_MAX_COMPLETION_TOKENS
+    : MAX_COMPLETION_TOKENS
 
-  for (let attempt = 0; attempt < 4; attempt += 1) {
+  const triedEfforts = new Set<string>()
+  let lastCompletion: AiChatCompletion | null = null
+
+  for (let attempt = 0; attempt < 6; attempt += 1) {
     const remainingBudgetMs = options.effectiveTimeoutMs - (Date.now() - options.startedAtMs)
     if (attempt > 0 && remainingBudgetMs <= MIN_RETRY_BUDGET_MS) {
       break
     }
 
+    triedEfforts.add(effortKey(options.requestState.currentEffort))
+
     const requestBody = buildCompletionRequestBody({
       model: options.model,
       technicalPrompt: options.technicalPrompt,
       reasoningEffort: options.requestState.currentEffort,
-      useLegacyMaxTokens
+      useLegacyMaxTokens,
+      maxTokens
     })
 
     try {
@@ -331,12 +975,68 @@ async function requestAiCompletion(options: {
       const completion = await options.client.chat.completions.create(requestBody, {
         signal: attemptSignal
       })
-      setModelCapabilityCache(options.capabilityKey, options.requestState.currentEffort ?? null)
-      return completion
+
+      if (!isEmptyReasoningTruncatedCompletion(completion)) {
+        setModelCapabilityCache(options.capabilityKey, options.requestState.currentEffort ?? null)
+        return completion
+      }
+
+      lastCompletion = completion
+
+      if (options.requestState.currentEffort === undefined) {
+        for (const fallbackEffort of ['none', 'minimal', 'low']) {
+          if (
+            !triedEfforts.has(effortKey(fallbackEffort)) &&
+            !options.effortQueue.includes(fallbackEffort)
+          ) {
+            options.effortQueue.push(fallbackEffort)
+          }
+        }
+        const nextEffort = popNextUntriedCandidate(options.effortQueue, triedEfforts)
+        if (nextEffort !== NO_CANDIDATE && nextEffort !== undefined) {
+          options.requestState.currentEffort = nextEffort
+          // Cache proactively so even if this retry runs out of budget, the next request starts low.
+          setModelCapabilityCache(options.capabilityKey, nextEffort)
+          logExternalEvent({
+            level: 'debug',
+            service: 'ai',
+            event: 'reasoning_empty_content_fallback',
+            meta: {
+              target: options.target,
+              model: options.model,
+              reportId: options.reportId,
+              nextEffort
+            }
+          })
+          continue
+        }
+      }
+
+      if (maxTokens < REASONING_EXPANDED_MAX_COMPLETION_TOKENS) {
+        maxTokens = REASONING_EXPANDED_MAX_COMPLETION_TOKENS
+        rememberBoundedModelFlag(modelExpandedMaxTokensCache, options.capabilityKey)
+        logExternalEvent({
+          level: 'debug',
+          service: 'ai',
+          event: 'reasoning_token_budget_expanded',
+          meta: {
+            target: options.target,
+            model: options.model,
+            reportId: options.reportId,
+            maxTokens,
+            ...(options.requestState.currentEffort
+              ? { reasoningEffort: options.requestState.currentEffort }
+              : {})
+          }
+        })
+        continue
+      }
+
+      return lastCompletion
     } catch (err) {
       if (!useLegacyMaxTokens && isMaxCompletionTokensRejection(err)) {
         useLegacyMaxTokens = true
-        rememberLegacyMaxTokensModel(options.capabilityKey)
+        rememberBoundedModelFlag(modelLegacyMaxTokensCache, options.capabilityKey)
         logExternalEvent({
           level: 'debug',
           service: 'ai',
@@ -351,24 +1051,11 @@ async function requestAiCompletion(options: {
       }
 
       const rejection = classifyReasoningEffortRejection(err)
-      if (rejection === 'value_unsupported' && options.requestState.currentEffort === 'none') {
-        options.requestState.currentEffort = 'low'
-        setModelCapabilityCache(options.capabilityKey, 'low')
-        logExternalEvent({
-          level: 'debug',
-          service: 'ai',
-          event: 'reasoning_effort_fallback',
-          meta: {
-            target: options.target,
-            model: options.model,
-            reportId: options.reportId,
-            nextEffort: 'low'
-          }
-        })
-        continue
-      }
-
-      if (rejection && options.requestState.currentEffort !== undefined) {
+      if (rejection === 'param_unsupported' && options.requestState.currentEffort !== undefined) {
+        options.effortQueue.length = 0
+        if (triedEfforts.has(effortKey(undefined))) {
+          throw err
+        }
         options.requestState.currentEffort = undefined
         setModelCapabilityCache(options.capabilityKey, null)
         logExternalEvent({
@@ -385,8 +1072,62 @@ async function requestAiCompletion(options: {
         continue
       }
 
+      if (rejection === 'value_unsupported' && options.requestState.currentEffort !== undefined) {
+        const mandatory =
+          options.requestState.currentEffort === 'none' || isMandatoryReasoningRejection(err)
+        if (mandatory) {
+          for (let i = options.effortQueue.length - 1; i >= 0; i -= 1) {
+            const item = options.effortQueue[i]
+            if (item !== undefined && getReasoningEffortRank(item) === 0) {
+              options.effortQueue.splice(i, 1)
+            }
+          }
+        }
+
+        const allowed = extractAllowedReasoningEffortsFromError(err)
+        if (allowed.length > 0) {
+          const untriedAllowed = allowed.filter((e) => !triedEfforts.has(effortKey(e)))
+          const preferred = selectLowestReasoningEfforts(untriedAllowed, {
+            mandatory,
+            maxCandidates: 2
+          })
+          if (preferred.length > 0) {
+            options.effortQueue.splice(
+              0,
+              options.effortQueue.length,
+              ...preferred,
+              ...(triedEfforts.has(effortKey(undefined)) ? [] : [undefined])
+            )
+          }
+        }
+
+        const nextCandidate = popNextUntriedCandidate(options.effortQueue, triedEfforts)
+        if (nextCandidate === NO_CANDIDATE) {
+          throw err
+        }
+
+        options.requestState.currentEffort = nextCandidate
+        setModelCapabilityCache(options.capabilityKey, nextCandidate ?? null)
+        logExternalEvent({
+          level: 'debug',
+          service: 'ai',
+          event: 'reasoning_effort_fallback',
+          meta: {
+            target: options.target,
+            model: options.model,
+            reportId: options.reportId,
+            nextEffort: nextCandidate ?? 'omitted'
+          }
+        })
+        continue
+      }
+
       throw err
     }
+  }
+
+  if (lastCompletion) {
+    return lastCompletion
   }
 
   throw new OpenAI.APIConnectionTimeoutError()
@@ -537,13 +1278,24 @@ export async function simplifyMerapiReport(
   const startedAtMs = Date.now()
 
   const runSimplify = async (): Promise<SimplifiedExplanation> => {
+    const metadata = modelReasoningEffortCache.has(capabilityKey)
+      ? null
+      : await resolveModelReasoningMetadata({
+          baseUrl,
+          apiKey,
+          model,
+          target,
+          reportId: official.reportId,
+          remainingBudgetMs: Math.max(1, effectiveTimeoutMs - (Date.now() - startedAtMs)),
+          options
+        })
+
+    const effortQueue = buildInitialEffortQueue(model, capabilityKey, metadata)
     const requestState: {
       currentEffort: DynamicReasoningEffort | undefined
       lastAttemptSignal: AbortSignal | null
     } = {
-      currentEffort: modelReasoningEffortCache.has(capabilityKey)
-        ? (modelReasoningEffortCache.get(capabilityKey) ?? undefined)
-        : inferInitialReasoningEffort(model),
+      currentEffort: effortQueue.shift(),
       lastAttemptSignal: null
     }
 
@@ -557,13 +1309,28 @@ export async function simplifyMerapiReport(
         reportId: official.reportId,
         effectiveTimeoutMs,
         startedAtMs,
+        effortQueue,
         requestState
       })
 
-      const rawContent = completion.choices?.[0]?.message?.content ?? ''
+      const firstChoice = completion.choices?.[0]
+      const rawContent = firstChoice?.message?.content ?? ''
       const check = validateAiExplanation(rawContent, official)
 
       if (!check.ok) {
+        const finishReason =
+          typeof firstChoice?.finish_reason === 'string' && firstChoice.finish_reason.trim()
+            ? firstChoice.finish_reason.trim()
+            : undefined
+        const completionTokens =
+          typeof completion.usage?.completion_tokens === 'number'
+            ? completion.usage.completion_tokens
+            : undefined
+        const reasoningTokens =
+          typeof completion.usage?.completion_tokens_details?.reasoning_tokens === 'number'
+            ? completion.usage.completion_tokens_details.reasoning_tokens
+            : undefined
+
         logExternalEvent({
           level: 'warn',
           service: 'ai',
@@ -575,6 +1342,9 @@ export async function simplifyMerapiReport(
             ...(requestState.currentEffort ? { reasoningEffort: requestState.currentEffort } : {}),
             reportId: official.reportId,
             reason: check.reason,
+            ...(finishReason ? { finishReason } : {}),
+            ...(completionTokens !== undefined ? { completionTokens } : {}),
+            ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
             rawLength: rawContent.length,
             rawPreview: truncateForLog(rawContent, 200)
           }
