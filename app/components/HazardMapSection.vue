@@ -1,6 +1,29 @@
 <script setup lang="ts">
 import type { WmsLayerKey, WmsMetaResponse } from '../../shared/types/merapi'
 
+const MERAPI_SUMMIT_LAT = -7.5407
+const MERAPI_SUMMIT_LNG = 110.4457
+const AUTO_RETRY_DELAY_MS = 600
+const KRB_LAYER: WmsLayerKey = 'pmbgi:KRB_GA_2023_KSP'
+
+const KRB_LEGEND_ITEMS = [
+  {
+    color: '#ef4444',
+    label: 'KRB III (Zona bahaya tertinggi)',
+    detail: 'Area sangat rawan awan panas, aliran lava, guguran batu pijar, dan gas beracun di sekitar puncak dan alur sungai utama.'
+  },
+  {
+    color: '#fb7185',
+    label: 'KRB II (Zona bahaya menengah)',
+    detail: 'Area berpotensi terlanda awan panas, lahar, dan hujan abu lebat saat erupsi meningkat.'
+  },
+  {
+    color: '#facc15',
+    label: 'KRB I (Zona waspada lahar/abu)',
+    detail: 'Area berpotensi terlanda aliran lahar/banjir material vulkanik dan sebaran abu.'
+  }
+]
+
 const props = defineProps<{
   isOnline: boolean
 }>()
@@ -9,8 +32,10 @@ const isExpanded = ref(false)
 const isLoadingMeta = ref(false)
 const metaError = ref<string | null>(null)
 const meta = ref<WmsMetaResponse | null>(null)
-const selectedLayer = ref<WmsLayerKey>('pmbgi:KRB_GA_2023_KSP')
 const failedTileKeys = ref<Record<string, true>>({})
+const tileRetryNonces = ref<Record<string, number>>({})
+const autoRetryCounts = new Map<string, number>()
+const pendingRetryTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const failedTileCount = computed(() => Object.keys(failedTileKeys.value).length)
 const mapStatusAnnouncement = computed(() => {
   if (!isExpanded.value) {
@@ -34,51 +59,64 @@ const mapStatusAnnouncement = computed(() => {
   return ''
 })
 
-const activeLegendItems = computed(() => {
-  if (selectedLayer.value === 'pmbgi:KRB_GA_2023_KSP') {
-    return [
-      {
-        color: '#ef4444',
-        label: 'KRB III (Zona bahaya tertinggi)',
-        detail: 'Area sangat rawan awan panas, aliran lava, guguran batu pijar, dan gas beracun di sekitar puncak dan alur sungai utama.'
-      },
-      {
-        color: '#fb7185',
-        label: 'KRB II (Zona bahaya menengah)',
-        detail: 'Area berpotensi terlanda awan panas, lahar, dan hujan abu lebat saat erupsi meningkat.'
-      },
-      {
-        color: '#facc15',
-        label: 'KRB I (Zona waspada lahar/abu)',
-        detail: 'Area berpotensi terlanda aliran lahar/banjir material vulkanik dan sebaran abu.'
-      }
-    ]
+function getTileKey(kind: 'basemap' | 'overlay', x: number, y: number): string {
+  return kind === 'basemap' ? `basemap:${x}:${y}` : `overlay:${KRB_LAYER}:${x}:${y}`
+}
+
+function buildTileSrc(kind: 'basemap' | 'overlay', x: number, y: number): string {
+  const key = getTileKey(kind, x, y)
+  const retryNonce = tileRetryNonces.value[key]
+  const base =
+    kind === 'basemap'
+      ? `/api/merapi/wms/basemap?x=${x}&y=${y}`
+      : `/api/merapi/wms/tile?layer=${encodeURIComponent(KRB_LAYER)}&x=${x}&y=${y}`
+  return retryNonce ? `${base}&retry=${retryNonce}` : base
+}
+
+const summitMarkerStyle = computed(() => {
+  if (!meta.value) {
+    return { left: '50%', top: '50%' }
   }
-  return [
-    {
-      color: '#dc2626',
-      label: 'Zona Rekomendasi Terlarang PVMBG',
-      detail: 'Batas radius dan alur sungai yang dilarang untuk aktivitas warga maupun wisata sesuai rekomendasi PVMBG.'
-    }
-  ]
+  const n = 2 ** meta.value.zoom
+  const xFrac = ((MERAPI_SUMMIT_LNG + 180) / 360) * n
+  const latRad = (MERAPI_SUMMIT_LAT * Math.PI) / 180
+  const yFrac = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n
+  const cols = meta.value.grid.maxX - meta.value.grid.minX + 1
+  const rows = meta.value.grid.maxY - meta.value.grid.minY + 1
+  const leftPct = Math.max(0, Math.min(100, ((xFrac - meta.value.grid.minX) / cols) * 100))
+  const topPct = Math.max(0, Math.min(100, ((yFrac - meta.value.grid.minY) / rows) * 100))
+  return {
+    left: `${leftPct.toFixed(2)}%`,
+    top: `${topPct.toFixed(2)}%`
+  }
 })
 
 const tiles = computed(() => {
   if (!meta.value || meta.value.isExpired) {
     return []
   }
-  const list: Array<{ x: number; y: number; src: string }> = []
+  const list: Array<{ x: number; y: number; basemapSrc: string; overlaySrc: string }> = []
   for (let y = meta.value.grid.minY; y <= meta.value.grid.maxY; y += 1) {
     for (let x = meta.value.grid.minX; x <= meta.value.grid.maxX; x += 1) {
       list.push({
         x,
         y,
-        src: `/api/merapi/wms/tile?layer=${encodeURIComponent(selectedLayer.value)}&x=${x}&y=${y}`
+        basemapSrc: buildTileSrc('basemap', x, y),
+        overlaySrc: buildTileSrc('overlay', x, y)
       })
     }
   }
   return list
 })
+
+function clearRetryTimers(prefix?: string): void {
+  for (const [key, timerId] of pendingRetryTimers.entries()) {
+    if (!prefix || key.startsWith(prefix)) {
+      clearTimeout(timerId)
+      pendingRetryTimers.delete(key)
+    }
+  }
+}
 
 async function loadMeta(): Promise<void> {
   if (!props.isOnline) {
@@ -86,9 +124,12 @@ async function loadMeta(): Promise<void> {
     return
   }
 
+  clearRetryTimers()
+  autoRetryCounts.clear()
   isLoadingMeta.value = true
   metaError.value = null
   failedTileKeys.value = {}
+  tileRetryNonces.value = {}
 
   try {
     meta.value = await $fetch<WmsMetaResponse>('/api/merapi/wms/meta')
@@ -106,17 +147,64 @@ function toggleSection(): void {
   }
 }
 
-function selectLayer(layer: WmsLayerKey): void {
-  selectedLayer.value = layer
-  failedTileKeys.value = {}
+function handleTileLoad(kind: 'basemap' | 'overlay', x: number, y: number): void {
+  const key = getTileKey(kind, x, y)
+  const pending = pendingRetryTimers.get(key)
+  if (pending) {
+    clearTimeout(pending)
+    pendingRetryTimers.delete(key)
+  }
+  if (failedTileKeys.value[key]) {
+    const { [key]: _removed, ...rest } = failedTileKeys.value
+    failedTileKeys.value = rest
+  }
 }
 
-function handleTileError(x: number, y: number): void {
-  const key = `${selectedLayer.value}-${x}-${y}`
+function handleTileError(kind: 'basemap' | 'overlay', x: number, y: number): void {
+  const key = getTileKey(kind, x, y)
+  if (props.isOnline && (autoRetryCounts.get(key) ?? 0) < 1) {
+    autoRetryCounts.set(key, 1)
+    const existingTimer = pendingRetryTimers.get(key)
+    if (existingTimer) {
+      clearTimeout(existingTimer)
+    }
+    const timerId = setTimeout(() => {
+      pendingRetryTimers.delete(key)
+      tileRetryNonces.value = {
+        ...tileRetryNonces.value,
+        [key]: (tileRetryNonces.value[key] ?? 0) + 1
+      }
+    }, AUTO_RETRY_DELAY_MS)
+    pendingRetryTimers.set(key, timerId)
+    return
+  }
+
   if (!failedTileKeys.value[key]) {
     failedTileKeys.value = { ...failedTileKeys.value, [key]: true }
   }
 }
+
+function retryFailedTiles(): void {
+  const keysToRetry = Object.keys(failedTileKeys.value)
+  if (keysToRetry.length === 0) {
+    return
+  }
+  const nextNonces = { ...tileRetryNonces.value }
+  for (const key of keysToRetry) {
+    const existingTimer = pendingRetryTimers.get(key)
+    if (existingTimer) {
+      clearTimeout(existingTimer)
+      pendingRetryTimers.delete(key)
+    }
+    nextNonces[key] = (nextNonces[key] ?? 0) + 1
+  }
+  tileRetryNonces.value = nextNonces
+  failedTileKeys.value = {}
+}
+
+onBeforeUnmount(() => {
+  clearRetryTimers()
+})
 
 watch(
   () => props.isOnline,
@@ -187,7 +275,7 @@ watch(
         </div>
 
         <div v-else-if="meta">
-          <div v-if="meta.isExpired" class="alert alert-danger mb-3 text-dark">
+          <div v-if="meta.isExpired" class="alert alert-danger mb-0 text-dark">
             <p class="mb-2">
               Data peta sudah terlalu lama sehingga tidak ditampilkan.
             </p>
@@ -202,62 +290,74 @@ watch(
           </div>
 
           <template v-else>
-            <div class="d-flex flex-wrap gap-2 mb-3" role="group" aria-label="Pilih lapisan peta">
-              <button
-                v-for="layer in meta.layers"
-                :key="layer.key"
-                type="button"
-                class="btn touch-target fw-semibold"
-                :class="selectedLayer === layer.key ? 'btn-primary' : 'btn-outline-primary'"
-                :aria-pressed="selectedLayer === layer.key"
-                @click="selectLayer(layer.key)"
-              >
-                {{ layer.label }}
-              </button>
-            </div>
-
             <div
               v-if="failedTileCount > 0"
-              class="alert alert-warning mb-3 small text-dark"
+              class="alert alert-warning mb-3 small text-dark d-flex flex-wrap align-items-center justify-content-between gap-2"
             >
-              Sebagian peta gagal dimuat.
+              <span>Sebagian peta gagal dimuat.</span>
+              <button
+                type="button"
+                class="btn btn-sm btn-outline-dark touch-target fw-semibold"
+                @click="retryFailedTiles"
+              >
+                <i class="bi bi-arrow-clockwise me-1" aria-hidden="true" />
+                Muat Ulang Bagian Gagal
+              </button>
             </div>
 
             <div class="wms-grid-viewport mb-2">
               <div
                 class="wms-tile-grid mx-auto"
                 role="img"
-                :aria-label="`Peta ${selectedLayer === 'pmbgi:KRB_GA_2023_KSP' ? 'Kawasan Rawan Bencana' : 'Zona Rekomendasi'} Gunung Merapi dengan puncak di tengah peta`"
+                aria-label="Peta Kawasan Rawan Bencana Gunung Merapi dengan penanda puncak gunung"
               >
-                <img
-                  v-for="tile in tiles"
-                  :key="`${selectedLayer}-${tile.x}-${tile.y}`"
-                  :src="tile.src"
-                  width="96"
-                  height="96"
-                  alt=""
-                  loading="lazy"
-                  class="wms-tile-img"
-                  :class="{ 'opacity-0': failedTileKeys[`${selectedLayer}-${tile.x}-${tile.y}`] }"
-                  @error="handleTileError(tile.x, tile.y)"
-                >
-                <span class="wms-summit-marker" aria-hidden="true">
+                <div class="wms-tile-layer wms-tile-layer--basemap" aria-hidden="true">
+                  <img
+                    v-for="tile in tiles"
+                    :key="`basemap-${tile.x}-${tile.y}`"
+                    :src="tile.basemapSrc"
+                    width="96"
+                    height="96"
+                    alt=""
+                    decoding="async"
+                    class="wms-tile-img"
+                    :class="{ 'opacity-0': failedTileKeys[`basemap:${tile.x}:${tile.y}`] }"
+                    @load="handleTileLoad('basemap', tile.x, tile.y)"
+                    @error="handleTileError('basemap', tile.x, tile.y)"
+                  >
+                </div>
+                <div class="wms-tile-layer wms-tile-layer--overlay" aria-hidden="true">
+                  <img
+                    v-for="tile in tiles"
+                    :key="`overlay-${tile.x}-${tile.y}`"
+                    :src="tile.overlaySrc"
+                    width="96"
+                    height="96"
+                    alt=""
+                    decoding="async"
+                    class="wms-tile-img"
+                    :class="{ 'opacity-0': failedTileKeys[`overlay:${KRB_LAYER}:${tile.x}:${tile.y}`] }"
+                    @load="handleTileLoad('overlay', tile.x, tile.y)"
+                    @error="handleTileError('overlay', tile.x, tile.y)"
+                  >
+                </div>
+                <span class="wms-summit-marker" :style="summitMarkerStyle" aria-hidden="true">
                   <i class="bi bi-triangle-fill" style="font-size: 0.7rem" />
                 </span>
               </div>
             </div>
 
             <p class="small text-secondary text-center mb-3">
-              Lingkaran biru di tengah adalah puncak Gunung Merapi. Arah utara di bagian atas peta.
+              Lingkaran biru menandai puncak Gunung Merapi. Arah utara di bagian atas peta.
             </p>
 
-            <div class="border rounded bg-light p-3 mb-3">
+            <div class="border rounded bg-light p-3 mb-0">
               <h3 class="h6 fw-bold mb-2">
                 Keterangan Warna
               </h3>
               <ul class="list-unstyled d-grid gap-2 mb-0">
                 <li
-                  v-for="item in activeLegendItems"
+                  v-for="item in KRB_LEGEND_ITEMS"
                   :key="item.label"
                   class="d-flex align-items-start gap-2"
                 >
@@ -273,10 +373,6 @@ watch(
               </ul>
             </div>
           </template>
-
-          <p class="small text-secondary mb-0">
-            Sumber peta: {{ meta.sourceLabel }}
-          </p>
         </div>
       </div>
     </div>

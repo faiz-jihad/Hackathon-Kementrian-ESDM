@@ -22,24 +22,28 @@ export const WMS_GRID_BOUNDS = {
 export const WMS_CACHE_TTL_MS = 24 * 60 * 60 * 1000
 export const WMS_TIMEOUT_MS = 8000
 export const MAX_WMS_TILE_BYTES = 2 * 1024 * 1024
+export const WMS_MAX_CONCURRENT_UPSTREAM = 3
+export const BASEMAP_MAX_CONCURRENT_UPSTREAM = 4
 
 const WEB_MERCATOR_HALF_CIRCUMFERENCE = 20037508.342789244
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+const JPEG_SIGNATURE = [0xff, 0xd8, 0xff]
+const WMS_DEFAULT_MAX_RETRIES = 1
+const WMS_DEFAULT_RETRY_DELAY_MS = 250
+const BASEMAP_USER_AGENT =
+  'InclusiveMerapiAssistant/1.0 (+https://github.com/faiz-jihad/Hackathon-Kementrian-ESDM)'
 
 export const WMS_LAYER_OPTIONS: WmsLayerOption[] = [
   {
     key: 'pmbgi:KRB_GA_2023_KSP',
     label: 'Kawasan Rawan Bencana (KRB) Gunungapi',
     description: 'Menampilkan zona rawan bencana gunungapi resmi sekitar Gunung Merapi.'
-  },
-  {
-    key: 'pmbgi:ga_rek',
-    label: 'Peta Zona Rekomendasi Gunungapi',
-    description: 'Menampilkan batas radius dan zona rekomendasi keselamatan PVMBG.'
   }
 ]
 
 const ALLOWED_LAYERS = new Set<WmsLayerKey>(WMS_LAYER_OPTIONS.map((layer) => layer.key))
+
+export type BasemapProvider = 'osm' | 'esri'
 
 interface CachedWmsTile {
   buffer: Uint8Array
@@ -48,10 +52,45 @@ interface CachedWmsTile {
   expiresAtMs: number
 }
 
+interface CachedBasemapTile extends CachedWmsTile {
+  provider: BasemapProvider
+}
+
+function createConcurrencyLimiter(maxConcurrent: number) {
+  let active = 0
+  const waiters: Array<() => void> = []
+
+  return {
+    async run<T>(fn: () => Promise<T>): Promise<T> {
+      if (active >= maxConcurrent) {
+        await new Promise<void>((resolve) => waiters.push(resolve))
+      }
+      active += 1
+      try {
+        return await fn()
+      } finally {
+        active -= 1
+        const next = waiters.shift()
+        if (next) {
+          next()
+        }
+      }
+    }
+  }
+}
+
+const wmsLimiter = createConcurrencyLimiter(WMS_MAX_CONCURRENT_UPSTREAM)
+const basemapLimiter = createConcurrencyLimiter(BASEMAP_MAX_CONCURRENT_UPSTREAM)
 const tileCache = new Map<string, CachedWmsTile>()
+const inFlightTiles = new Map<string, Promise<WmsTileResult>>()
+const basemapCache = new Map<string, CachedBasemapTile>()
+const inFlightBasemapTiles = new Map<string, Promise<BasemapTileResult>>()
 
 export function resetWmsCacheForTesting(): void {
   tileCache.clear()
+  inFlightTiles.clear()
+  basemapCache.clear()
+  inFlightBasemapTiles.clear()
 }
 
 export function isAllowedWmsLayer(layer: string): layer is WmsLayerKey {
@@ -104,11 +143,26 @@ export function buildWmsTileUrl(baseUrl: string, layer: WmsLayerKey, x: number, 
   return url.toString()
 }
 
-function hasPngSignature(bytes: Uint8Array): boolean {
-  if (bytes.length < PNG_SIGNATURE.length) {
+function hasSignature(bytes: Uint8Array, signature: number[]): boolean {
+  if (bytes.length < signature.length) {
     return false
   }
-  return PNG_SIGNATURE.every((expected, idx) => bytes[idx] === expected)
+  return signature.every((expected, idx) => bytes[idx] === expected)
+}
+
+function hasPngSignature(bytes: Uint8Array): boolean {
+  return hasSignature(bytes, PNG_SIGNATURE)
+}
+
+function hasJpegSignature(bytes: Uint8Array): boolean {
+  return hasSignature(bytes, JPEG_SIGNATURE)
+}
+
+function waitMs(delayMs: number): Promise<void> {
+  if (delayMs <= 0) {
+    return Promise.resolve()
+  }
+  return new Promise((resolve) => setTimeout(resolve, delayMs))
 }
 
 export interface WmsTileResult {
@@ -119,6 +173,24 @@ export interface WmsTileResult {
   fromCache: boolean
 }
 
+export interface BasemapTileResult extends WmsTileResult {
+  provider: BasemapProvider
+}
+
+export function buildOsmBasemapUrl(x: number, y: number): string {
+  if (!isWithinMerapiGrid(x, y)) {
+    throw new Error('Koordinat tile peta dasar di luar batas Merapi yang diizinkan.')
+  }
+  return `https://tile.openstreetmap.org/${WMS_ZOOM}/${x}/${y}.png`
+}
+
+export function buildEsriBasemapUrl(x: number, y: number): string {
+  if (!isWithinMerapiGrid(x, y)) {
+    throw new Error('Koordinat tile peta dasar di luar batas Merapi yang diizinkan.')
+  }
+  return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${WMS_ZOOM}/${y}/${x}`
+}
+
 export async function getWmsTile(options: {
   baseUrl: string
   layer: string
@@ -126,6 +198,8 @@ export async function getWmsTile(options: {
   y: number
   fetchImpl?: typeof fetch
   now?: () => number
+  maxRetries?: number
+  retryDelayMs?: number
 }): Promise<WmsTileResult> {
   if (!isAllowedWmsLayer(options.layer)) {
     throw new Error('Layer WMS tidak termasuk daftar layer yang diizinkan.')
@@ -135,7 +209,8 @@ export async function getWmsTile(options: {
     throw new Error('Koordinat tile WMS berada di luar wilayah grid Merapi (zoom 12).')
   }
 
-  const nowMs = (options.now ?? (() => Date.now()))()
+  const now = options.now ?? (() => Date.now())
+  const nowMs = now()
   const cacheKey = `${options.layer}:${WMS_ZOOM}:${options.x}:${options.y}`
   const existing = tileCache.get(cacheKey)
 
@@ -159,7 +234,15 @@ export async function getWmsTile(options: {
     tileCache.delete(cacheKey)
   }
 
+  const existingInFlight = inFlightTiles.get(cacheKey)
+  if (existingInFlight) {
+    return existingInFlight
+  }
+
   const fetchImpl = options.fetchImpl ?? fetch
+  const maxRetries = Math.max(0, options.maxRetries ?? WMS_DEFAULT_MAX_RETRIES)
+  const retryDelayMs = Math.max(0, options.retryDelayMs ?? WMS_DEFAULT_RETRY_DELAY_MS)
+
   let tileUrl: string
   try {
     tileUrl = buildWmsTileUrl(options.baseUrl, options.layer, options.x, options.y)
@@ -178,149 +261,396 @@ export async function getWmsTile(options: {
     throw err
   }
   const target = sanitizeUrlForLog(tileUrl)
-  const timer = createExternalTimer()
 
-  let response: Response
-  try {
-    response = await fetchImpl(tileUrl, {
-      headers: { Accept: 'image/png' },
-      redirect: 'manual',
-      signal: AbortSignal.timeout(WMS_TIMEOUT_MS)
-    })
-  } catch (err) {
-    const isTimeout =
-      err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
-    logExternalEvent({
-      level: isTimeout ? 'warn' : 'error',
-      service: 'magma-wms',
-      event: isTimeout ? 'timeout' : 'network_error',
-      durationMs: timer.elapsedMs(),
-      meta: {
-        target,
-        layer: options.layer,
-        x: options.x,
-        y: options.y,
-        ...extractErrorDetails(err)
+  const promise = wmsLimiter
+    .run(async (): Promise<WmsTileResult> => {
+      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+        const canRetry = attempt < maxRetries
+        const timer = createExternalTimer()
+
+        let response: Response
+        try {
+          response = await fetchImpl(tileUrl, {
+            headers: { Accept: 'image/png' },
+            redirect: 'manual',
+            signal: AbortSignal.timeout(WMS_TIMEOUT_MS)
+          })
+        } catch (err) {
+          const isTimeout =
+            err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+          if (canRetry) {
+            logExternalEvent({
+              level: 'debug',
+              service: 'magma-wms',
+              event: 'retry_scheduled',
+              durationMs: timer.elapsedMs(),
+              meta: {
+                target,
+                layer: options.layer,
+                x: options.x,
+                y: options.y,
+                attempt: attempt + 1,
+                reason: isTimeout ? 'timeout' : 'network_error'
+              }
+            })
+            await waitMs(retryDelayMs)
+            continue
+          }
+          logExternalEvent({
+            level: isTimeout ? 'warn' : 'error',
+            service: 'magma-wms',
+            event: isTimeout ? 'timeout' : 'network_error',
+            durationMs: timer.elapsedMs(),
+            meta: {
+              target,
+              layer: options.layer,
+              x: options.x,
+              y: options.y,
+              ...extractErrorDetails(err)
+            }
+          })
+          throw err
+        }
+
+        if (response.status >= 300 && response.status < 400) {
+          logExternalEvent({
+            level: 'warn',
+            service: 'magma-wms',
+            event: 'redirect_rejected',
+            status: response.status,
+            durationMs: timer.elapsedMs(),
+            meta: { target, layer: options.layer, x: options.x, y: options.y }
+          })
+          throw new Error('Layanan WMS mengembalikan redirect yang tidak diizinkan.')
+        }
+
+        if (!response.ok) {
+          const isTransientHttp = response.status === 429 || response.status >= 500
+          if (isTransientHttp && canRetry) {
+            await response.body?.cancel().catch(() => {})
+            logExternalEvent({
+              level: 'debug',
+              service: 'magma-wms',
+              event: 'retry_scheduled',
+              status: response.status,
+              durationMs: timer.elapsedMs(),
+              meta: {
+                target,
+                layer: options.layer,
+                x: options.x,
+                y: options.y,
+                attempt: attempt + 1,
+                reason: `http_${response.status}`
+              }
+            })
+            await waitMs(retryDelayMs)
+            continue
+          }
+
+          const durationMs = timer.elapsedMs()
+          const contentType = response.headers.get('content-type')?.trim()
+          const responsePreview = await readResponsePreviewForLog(response)
+          logExternalEvent({
+            level: response.status >= 500 ? 'error' : 'warn',
+            service: 'magma-wms',
+            event: 'http_error',
+            status: response.status,
+            durationMs,
+            meta: {
+              target,
+              layer: options.layer,
+              x: options.x,
+              y: options.y,
+              ...(contentType ? { contentType } : {}),
+              ...(responsePreview ? { responsePreview } : {})
+            }
+          })
+          throw new Error(`Layanan WMS mengembalikan HTTP ${response.status}.`)
+        }
+
+        const contentType = (response.headers.get('content-type') || '').toLowerCase()
+        if (!contentType.startsWith('image/png')) {
+          logExternalEvent({
+            level: 'warn',
+            service: 'magma-wms',
+            event: 'invalid_content_type',
+            status: response.status,
+            durationMs: timer.elapsedMs(),
+            meta: { target, layer: options.layer, x: options.x, y: options.y, contentType }
+          })
+          throw new Error('Respons WMS bukan berkas gambar PNG yang valid.')
+        }
+
+        const contentLengthRaw = response.headers.get('content-length')
+        if (contentLengthRaw !== null) {
+          const contentLength = Number(contentLengthRaw)
+          if (Number.isFinite(contentLength) && contentLength > MAX_WMS_TILE_BYTES) {
+            logExternalEvent({
+              level: 'warn',
+              service: 'magma-wms',
+              event: 'size_limit_exceeded',
+              status: response.status,
+              durationMs: timer.elapsedMs(),
+              meta: { target, layer: options.layer, x: options.x, y: options.y, contentLength }
+            })
+            throw new Error('Ukuran berkas tile WMS melebihi batas aman.')
+          }
+        }
+
+        const arrayBuffer = await response.arrayBuffer()
+        const buffer = new Uint8Array(arrayBuffer)
+
+        if (buffer.byteLength > MAX_WMS_TILE_BYTES || !hasPngSignature(buffer)) {
+          logExternalEvent({
+            level: 'warn',
+            service: 'magma-wms',
+            event: 'invalid_png_payload',
+            status: response.status,
+            durationMs: timer.elapsedMs(),
+            meta: {
+              target,
+              layer: options.layer,
+              x: options.x,
+              y: options.y,
+              bytes: buffer.byteLength
+            }
+          })
+          throw new Error('Isi berkas tile WMS bukan gambar PNG yang valid.')
+        }
+
+        const completedMs = now()
+        const expiresAtMs = completedMs + WMS_CACHE_TTL_MS
+
+        tileCache.set(cacheKey, {
+          buffer,
+          contentType: 'image/png',
+          fetchedAtMs: completedMs,
+          expiresAtMs
+        })
+
+        logExternalEvent({
+          level: 'info',
+          service: 'magma-wms',
+          event: 'tile_fetched',
+          status: response.status,
+          durationMs: timer.elapsedMs(),
+          meta: {
+            target,
+            layer: options.layer,
+            x: options.x,
+            y: options.y,
+            bytes: buffer.byteLength
+          }
+        })
+
+        return {
+          buffer,
+          contentType: 'image/png',
+          fetchedAtIso: new Date(completedMs).toISOString(),
+          expiresAtIso: new Date(expiresAtMs).toISOString(),
+          fromCache: false
+        }
       }
+
+      throw new Error('Gagal memuat tile WMS setelah percobaan ulang.')
     })
-    throw err
+    .finally(() => {
+      inFlightTiles.delete(cacheKey)
+    })
+
+  inFlightTiles.set(cacheKey, promise)
+  return promise
+}
+
+function normalizeBasemapContentType(rawContentType: string): 'image/png' | 'image/jpeg' | null {
+  const lower = rawContentType.toLowerCase().trim()
+  if (lower.startsWith('image/png')) {
+    return 'image/png'
+  }
+  if (lower.startsWith('image/jpeg') || lower.startsWith('image/jpg')) {
+    return 'image/jpeg'
+  }
+  return null
+}
+
+function hasValidBasemapImageBytes(buffer: Uint8Array, mimeType: 'image/png' | 'image/jpeg'): boolean {
+  if (buffer.byteLength === 0 || buffer.byteLength > MAX_WMS_TILE_BYTES) {
+    return false
+  }
+  return mimeType === 'image/png' ? hasPngSignature(buffer) : hasJpegSignature(buffer)
+}
+
+export async function getBasemapTile(options: {
+  x: number
+  y: number
+  fetchImpl?: typeof fetch
+  now?: () => number
+}): Promise<BasemapTileResult> {
+  if (!isWithinMerapiGrid(options.x, options.y)) {
+    throw new Error('Koordinat tile peta dasar berada di luar wilayah grid Merapi (zoom 12).')
   }
 
-  if (response.status >= 300 && response.status < 400) {
+  const now = options.now ?? (() => Date.now())
+  const nowMs = now()
+  const cacheKey = `${WMS_ZOOM}:${options.x}:${options.y}`
+  const existing = basemapCache.get(cacheKey)
+
+  if (existing && nowMs < existing.expiresAtMs) {
     logExternalEvent({
-      level: 'warn',
-      service: 'magma-wms',
-      event: 'redirect_rejected',
-      status: response.status,
-      durationMs: timer.elapsedMs(),
-      meta: { target, layer: options.layer, x: options.x, y: options.y }
+      level: 'debug',
+      service: 'map-basemap',
+      event: 'cache_hit',
+      meta: { provider: existing.provider, x: options.x, y: options.y }
     })
-    throw new Error('Layanan WMS mengembalikan redirect yang tidak diizinkan.')
-  }
-
-  if (!response.ok) {
-    const durationMs = timer.elapsedMs()
-    const contentType = response.headers.get('content-type')?.trim()
-    const responsePreview = await readResponsePreviewForLog(response)
-    logExternalEvent({
-      level: response.status >= 500 ? 'error' : 'warn',
-      service: 'magma-wms',
-      event: 'http_error',
-      status: response.status,
-      durationMs,
-      meta: {
-        target,
-        layer: options.layer,
-        x: options.x,
-        y: options.y,
-        ...(contentType ? { contentType } : {}),
-        ...(responsePreview ? { responsePreview } : {})
-      }
-    })
-    throw new Error(`Layanan WMS mengembalikan HTTP ${response.status}.`)
-  }
-
-  const contentType = (response.headers.get('content-type') || '').toLowerCase()
-  if (!contentType.startsWith('image/png')) {
-    logExternalEvent({
-      level: 'warn',
-      service: 'magma-wms',
-      event: 'invalid_content_type',
-      status: response.status,
-      durationMs: timer.elapsedMs(),
-      meta: { target, layer: options.layer, x: options.x, y: options.y, contentType }
-    })
-    throw new Error('Respons WMS bukan berkas gambar PNG yang valid.')
-  }
-
-  const contentLengthRaw = response.headers.get('content-length')
-  if (contentLengthRaw !== null) {
-    const contentLength = Number(contentLengthRaw)
-    if (Number.isFinite(contentLength) && contentLength > MAX_WMS_TILE_BYTES) {
-      logExternalEvent({
-        level: 'warn',
-        service: 'magma-wms',
-        event: 'size_limit_exceeded',
-        status: response.status,
-        durationMs: timer.elapsedMs(),
-        meta: { target, layer: options.layer, x: options.x, y: options.y, contentLength }
-      })
-      throw new Error('Ukuran berkas tile WMS melebihi batas aman.')
+    return {
+      buffer: existing.buffer,
+      contentType: existing.contentType,
+      provider: existing.provider,
+      fetchedAtIso: new Date(existing.fetchedAtMs).toISOString(),
+      expiresAtIso: new Date(existing.expiresAtMs).toISOString(),
+      fromCache: true
     }
   }
 
-  const arrayBuffer = await response.arrayBuffer()
-  const buffer = new Uint8Array(arrayBuffer)
+  if (existing && nowMs >= existing.expiresAtMs) {
+    basemapCache.delete(cacheKey)
+  }
 
-  if (buffer.byteLength > MAX_WMS_TILE_BYTES || !hasPngSignature(buffer)) {
-    logExternalEvent({
-      level: 'warn',
-      service: 'magma-wms',
-      event: 'invalid_png_payload',
-      status: response.status,
-      durationMs: timer.elapsedMs(),
-      meta: {
-        target,
-        layer: options.layer,
-        x: options.x,
-        y: options.y,
-        bytes: buffer.byteLength
+  const existingInFlight = inFlightBasemapTiles.get(cacheKey)
+  if (existingInFlight) {
+    return existingInFlight
+  }
+
+  const fetchImpl = options.fetchImpl ?? fetch
+  const providers: BasemapProvider[] = ['osm', 'esri']
+
+  const promise = basemapLimiter
+    .run(async (): Promise<BasemapTileResult> => {
+      let lastError: Error = new Error('Gagal memuat tile peta dasar.')
+
+      for (let i = 0; i < providers.length; i += 1) {
+        const provider = providers[i]!
+        const nextProvider = providers[i + 1]
+        const tileUrl =
+          provider === 'osm'
+            ? buildOsmBasemapUrl(options.x, options.y)
+            : buildEsriBasemapUrl(options.x, options.y)
+        const target = sanitizeUrlForLog(tileUrl)
+        const timer = createExternalTimer()
+
+        try {
+          const response = await fetchImpl(tileUrl, {
+            headers: {
+              Accept: 'image/png,image/jpeg;q=0.9',
+              'User-Agent': BASEMAP_USER_AGENT
+            },
+            redirect: 'manual',
+            signal: AbortSignal.timeout(WMS_TIMEOUT_MS)
+          })
+
+          if (response.status >= 300 && response.status < 400) {
+            throw new Error(`Provider ${provider} mengembalikan redirect HTTP ${response.status}.`)
+          }
+
+          if (!response.ok) {
+            await response.body?.cancel().catch(() => {})
+            throw new Error(`Provider ${provider} mengembalikan HTTP ${response.status}.`)
+          }
+
+          const mimeType = normalizeBasemapContentType(response.headers.get('content-type') || '')
+          if (!mimeType) {
+            throw new Error(`Provider ${provider} mengembalikan tipe konten bukan gambar.`)
+          }
+
+          const contentLengthRaw = response.headers.get('content-length')
+          if (contentLengthRaw !== null) {
+            const contentLength = Number(contentLengthRaw)
+            if (Number.isFinite(contentLength) && contentLength > MAX_WMS_TILE_BYTES) {
+              throw new Error(`Ukuran tile peta dasar dari ${provider} melebihi batas aman.`)
+            }
+          }
+
+          const buffer = new Uint8Array(await response.arrayBuffer())
+          if (!hasValidBasemapImageBytes(buffer, mimeType)) {
+            throw new Error(`Berkas tile peta dasar dari ${provider} bukan gambar valid.`)
+          }
+
+          const completedMs = now()
+          const expiresAtMs = completedMs + WMS_CACHE_TTL_MS
+
+          basemapCache.set(cacheKey, {
+            buffer,
+            contentType: mimeType,
+            provider,
+            fetchedAtMs: completedMs,
+            expiresAtMs
+          })
+
+          logExternalEvent({
+            level: 'info',
+            service: 'map-basemap',
+            event: 'tile_fetched',
+            status: response.status,
+            durationMs: timer.elapsedMs(),
+            meta: {
+              target,
+              provider,
+              x: options.x,
+              y: options.y,
+              bytes: buffer.byteLength
+            }
+          })
+
+          return {
+            buffer,
+            contentType: mimeType,
+            provider,
+            fetchedAtIso: new Date(completedMs).toISOString(),
+            expiresAtIso: new Date(expiresAtMs).toISOString(),
+            fromCache: false
+          }
+        } catch (err) {
+          lastError = err instanceof Error ? err : new Error('Gagal memuat tile peta dasar.')
+          if (nextProvider) {
+            logExternalEvent({
+              level: 'debug',
+              service: 'map-basemap',
+              event: 'provider_fallback',
+              durationMs: timer.elapsedMs(),
+              meta: {
+                provider,
+                nextProvider,
+                x: options.x,
+                y: options.y,
+                ...extractErrorDetails(err)
+              }
+            })
+          } else {
+            logExternalEvent({
+              level: 'warn',
+              service: 'map-basemap',
+              event: 'fetch_failed',
+              durationMs: timer.elapsedMs(),
+              meta: {
+                target,
+                provider,
+                x: options.x,
+                y: options.y,
+                ...extractErrorDetails(err)
+              }
+            })
+          }
+        }
       }
+
+      throw lastError
     })
-    throw new Error('Isi berkas tile WMS bukan gambar PNG yang valid.')
-  }
+    .finally(() => {
+      inFlightBasemapTiles.delete(cacheKey)
+    })
 
-  const expiresAtMs = nowMs + WMS_CACHE_TTL_MS
-
-  tileCache.set(cacheKey, {
-    buffer,
-    contentType: 'image/png',
-    fetchedAtMs: nowMs,
-    expiresAtMs
-  })
-
-  logExternalEvent({
-    level: 'info',
-    service: 'magma-wms',
-    event: 'tile_fetched',
-    status: response.status,
-    durationMs: timer.elapsedMs(),
-    meta: {
-      target,
-      layer: options.layer,
-      x: options.x,
-      y: options.y,
-      bytes: buffer.byteLength
-    }
-  })
-
-  return {
-    buffer,
-    contentType: 'image/png',
-    fetchedAtIso: new Date(nowMs).toISOString(),
-    expiresAtIso: new Date(expiresAtMs).toISOString(),
-    fromCache: false
-  }
+  inFlightBasemapTiles.set(cacheKey, promise)
+  return promise
 }
 
 function formatIsoToWib(iso: string | null): string | null {

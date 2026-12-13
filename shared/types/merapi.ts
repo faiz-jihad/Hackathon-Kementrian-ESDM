@@ -75,7 +75,7 @@ export interface MerapiReportApiResponse {
   syncedAtIso: string
 }
 
-export type WmsLayerKey = 'pmbgi:KRB_GA_2023_KSP' | 'pmbgi:ga_rek'
+export type WmsLayerKey = 'pmbgi:KRB_GA_2023_KSP'
 
 export interface WmsLayerOption {
   key: WmsLayerKey

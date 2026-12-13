@@ -177,7 +177,7 @@ test('MAGMA, AI, and WMS integrations emit structured external logs without leak
     const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0])
     await getWmsTile({
       baseUrl: 'https://vsi.esdm.go.id/data/api',
-      layer: 'pmbgi:ga_rek',
+      layer: 'pmbgi:KRB_GA_2023_KSP',
       x: 3304,
       y: 2133,
       fetchImpl: async () =>
@@ -597,7 +597,7 @@ test('MAGMA and WMS http_error logs include bounded responsePreview and contentT
     await assert.rejects(() =>
       getWmsTile({
         baseUrl: 'https://vsi.esdm.go.id/data/api',
-        layer: 'pmbgi:ga_rek',
+        layer: 'pmbgi:KRB_GA_2023_KSP',
         x: 3304,
         y: 2133,
         fetchImpl: async () =>
