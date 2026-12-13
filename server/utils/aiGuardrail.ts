@@ -1,10 +1,10 @@
-import { EMPTY_OPTIONAL_TEXT } from '../../shared/constants/merapi.ts'
+import { EMPTY_OPTIONAL_TEXT } from '#shared/constants/merapi.ts'
 import type {
   ActivityLevel,
   OfficialMerapiReport,
   PointIcon,
   SimplifiedPoint
-} from '../../shared/types/merapi'
+} from '#shared/types/merapi'
 
 const ALLOWED_ICONS = new Set<PointIcon>(['volcano', 'activity', 'wind', 'shield', 'info'])
 const ALLOWED_TOP_LEVEL_KEYS = new Set(['guidance', 'observations'])
@@ -24,7 +24,7 @@ const FORBIDDEN_TOP_LEVEL_KEYS = new Set([
 ])
 
 const LEVEL_MARKERS: Record<ActivityLevel, RegExp[]> = {
-  1: [/\b(?:level|tingkat)\s*(?:i|1)\b/i, /\b(?:status|kondisi)\s+normal\b/i, /\bkembali\s+normal\b/i],
+  1: [/\b(?:level|tingkat)\s*[i1]\b/i, /\b(?:status|kondisi)\s+normal\b/i, /\bkembali\s+normal\b/i],
   2: [/\b(?:level|tingkat)\s*(?:ii|2)\b/i, /\b(?:status|tingkat|level)\s+waspada\b/i],
   3: [/\b(?:level|tingkat)\s*(?:iii|3)\b/i, /\b(?:status|tingkat|level)\s+siaga\b/i],
   4: [/\b(?:level|tingkat)\s*(?:iv|4)\b/i, /\b(?:status|tingkat|level)\s+awas\b/i]
@@ -229,7 +229,7 @@ export function extractRequiredRiverNames(text: string): string[] {
       continue
     }
     const chunks = clause.split(
-      /(?:\s*[,;]\s*(?:(?:dan|serta|atau)\s+)?|\s+(?:dan|serta|atau)\s+|\s*\/\s*)/
+      /\s*[,;]\s*(?:(?:dan|serta|atau)\s+)?|\s+(?:dan|serta|atau)\s+|\s*\/\s*/
     )
     for (const chunk of chunks) {
       const cleaned = chunk

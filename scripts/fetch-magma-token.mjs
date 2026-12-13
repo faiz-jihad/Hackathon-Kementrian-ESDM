@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
 const DEFAULT_BASE_URL = 'https://vsi.esdm.go.id/data/api'
@@ -78,6 +79,10 @@ function parseQuotedEnvValue(rawValue, quoteChar) {
   return rawValue
 }
 
+/**
+ * @param {string} content
+ * @returns {Record<string, string>}
+ */
 export function parseEnvContent(content) {
   const values = {}
   const lines = content.split(/\r?\n/)

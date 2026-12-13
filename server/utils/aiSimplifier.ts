@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import OpenAI from 'openai'
 import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions'
-import type { OfficialMerapiReport, SimplifiedExplanation } from '../../shared/types/merapi'
+import type { OfficialMerapiReport, SimplifiedExplanation } from '#shared/types/merapi'
 import { validateAiExplanation } from './aiGuardrail.ts'
 import {
   createExternalTimer,
@@ -20,8 +20,11 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 const LOW_REASONING_MODEL_PATTERN =
   /(?:^|[\/_.:@-])(?:o1|o3|o4|deepseek-r1|deepseek-reasoner|r1|qwq)(?:$|[\/_.:@-])/i
 const HYBRID_REASONING_MODEL_PATTERN =
-  /(?:deepseek|gemini-2\.5|gemini-3|gpt-5|qwen-?3|thinking|reasoner|claude-3[.-]7|claude-4|sonnet-4|opus-4|haiku-4)/i
+  /deepseek|gemini-2\.5|gemini-3|gpt-5|qwen-?3|thinking|reasoner|claude-3[.-]7|claude-4|sonnet-4|opus-4|haiku-4/i
 const REASONING_PARAM_NAME_PATTERN = /^reasoning(?:[._]?effort)?$/i
+const MAX_COMPLETION_TOKENS_PARAM_PATTERN = /^max_completion_tokens$/i
+const MAX_COMPLETION_TOKENS = 1500
+const LEGACY_MAX_TOKENS_KEY = 'max_tokens'
 
 export type DynamicReasoningEffort = 'none' | 'low'
 
@@ -42,11 +45,13 @@ const MIN_RETRY_BUDGET_MS = 500
 const validatedExplanationCache = new Map<string, SimplifiedExplanation>()
 const inFlightSimplifications = new Map<string, Promise<SimplifiedExplanation>>()
 const modelReasoningEffortCache = new Map<string, DynamicReasoningEffort | null>()
+const modelLegacyMaxTokensCache = new Set<string>()
 
 export function resetAiExplanationCacheForTesting(): void {
   validatedExplanationCache.clear()
   inFlightSimplifications.clear()
   modelReasoningEffortCache.clear()
+  modelLegacyMaxTokensCache.clear()
 }
 
 export interface AiSimplifierConfig {
@@ -120,10 +125,16 @@ export function inferInitialReasoningEffort(model: string): DynamicReasoningEffo
   return undefined
 }
 
-/** Detect HTTP 400/422 errors caused by unsupported reasoning_effort parameter or value. */
-export function classifyReasoningEffortRejection(
-  err: unknown
-): 'param_unsupported' | 'value_unsupported' | null {
+interface ApiParamRejectionContext {
+  explicitParam: string | undefined
+  normalizedCodes: string[]
+  parts: string
+}
+
+function extractApiParamRejectionContext(
+  err: unknown,
+  paramPattern: RegExp
+): ApiParamRejectionContext | null {
   if (!err || typeof err !== 'object') {
     return null
   }
@@ -150,7 +161,7 @@ export function classifyReasoningEffortRejection(
   const explicitParam = [errObj.param, nestedError?.param].find(
     (item): item is string => typeof item === 'string' && item.trim().length > 0
   )
-  if (explicitParam && !REASONING_PARAM_NAME_PATTERN.test(explicitParam.trim())) {
+  if (explicitParam && !paramPattern.test(explicitParam.trim())) {
     return null
   }
 
@@ -172,16 +183,33 @@ export function classifyReasoningEffortRejection(
     .join(' ')
     .toLowerCase()
 
+  const normalizedCodes = [errObj.code, nestedError?.code]
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map((item) => item.trim().toLowerCase())
+
+  return {
+    explicitParam,
+    normalizedCodes,
+    parts
+  }
+}
+
+/** Detect HTTP 400/422 errors caused by unsupported reasoning_effort parameter or value. */
+export function classifyReasoningEffortRejection(
+  err: unknown
+): 'param_unsupported' | 'value_unsupported' | null {
+  const ctx = extractApiParamRejectionContext(err, REASONING_PARAM_NAME_PATTERN)
+  if (!ctx) {
+    return null
+  }
+
+  const { explicitParam, normalizedCodes, parts } = ctx
   const mentionsReasoningParam =
     (explicitParam && REASONING_PARAM_NAME_PATTERN.test(explicitParam.trim())) ||
     /\breasoning(?:[._\s-]?effort|\s+param(?:eter)?)\b|\breasoningeffort\b/i.test(parts)
   if (!mentionsReasoningParam) {
     return null
   }
-
-  const normalizedCodes = [errObj.code, nestedError?.code]
-    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-    .map((item) => item.trim().toLowerCase())
 
   if (
     normalizedCodes.includes('unsupported_value') ||
@@ -204,7 +232,7 @@ export function classifyReasoningEffortRejection(
 
   if (
     /\b(?:value|enum|allowed|supported values|must be one of|expected)\b/.test(parts) ||
-    /(?:['"]?(?:none|low|medium|high|minimal)['"]?\s+(?:is\s+)?(?:not supported|unsupported|invalid)|(?:not supported|unsupported|invalid)\s+(?:value\s+)?['"]?(?:none|low|medium|high|minimal)['"]?)/.test(
+    /['"]?(?:none|low|medium|high|minimal)['"]?\s+(?:is\s+)?(?:not supported|unsupported|invalid)|(?:not supported|unsupported|invalid)\s+(?:value\s+)?['"]?(?:none|low|medium|high|minimal)['"]?/.test(
       parts
     )
   ) {
@@ -216,6 +244,152 @@ export function classifyReasoningEffortRejection(
   }
 
   return 'value_unsupported'
+}
+
+function isMaxCompletionTokensRejection(err: unknown): boolean {
+  const ctx = extractApiParamRejectionContext(err, MAX_COMPLETION_TOKENS_PARAM_PATTERN)
+  if (!ctx) {
+    return false
+  }
+
+  const { parts } = ctx
+  if (!/\bmax_completion_tokens\b/.test(parts)) {
+    return false
+  }
+
+  return /\b(?:unsupported_parameter|unknown_parameter|unknown|unrecognized|extra|not permitted|unexpected|not supported|unsupported|invalid)\b/.test(
+    parts
+  )
+}
+
+function rememberLegacyMaxTokensModel(capabilityKey: string): void {
+  if (modelLegacyMaxTokensCache.has(capabilityKey)) {
+    modelLegacyMaxTokensCache.delete(capabilityKey)
+  } else if (modelLegacyMaxTokensCache.size >= MAX_MODEL_CAPABILITY_ENTRIES) {
+    const oldestKey = modelLegacyMaxTokensCache.values().next().value
+    if (oldestKey) {
+      modelLegacyMaxTokensCache.delete(oldestKey)
+    }
+  }
+  modelLegacyMaxTokensCache.add(capabilityKey)
+}
+
+function buildCompletionRequestBody(options: {
+  model: string
+  technicalPrompt: string
+  reasoningEffort: DynamicReasoningEffort | undefined
+  useLegacyMaxTokens: boolean
+}): ChatCompletionCreateParamsNonStreaming {
+  const tokenLimitFields = options.useLegacyMaxTokens
+    ? { [LEGACY_MAX_TOKENS_KEY]: MAX_COMPLETION_TOKENS }
+    : { max_completion_tokens: MAX_COMPLETION_TOKENS }
+
+  return {
+    model: options.model,
+    temperature: 0.2,
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: options.technicalPrompt }
+    ],
+    ...(options.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {}),
+    ...tokenLimitFields
+  } as ChatCompletionCreateParamsNonStreaming
+}
+
+async function requestAiCompletion(options: {
+  client: AiChatClient
+  model: string
+  technicalPrompt: string
+  capabilityKey: string
+  target: string
+  reportId: string
+  effectiveTimeoutMs: number
+  startedAtMs: number
+  requestState: {
+    currentEffort: DynamicReasoningEffort | undefined
+    lastAttemptSignal: AbortSignal | null
+  }
+}): Promise<Awaited<ReturnType<AiChatClient['chat']['completions']['create']>>> {
+  let useLegacyMaxTokens = modelLegacyMaxTokensCache.has(options.capabilityKey)
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const remainingBudgetMs = options.effectiveTimeoutMs - (Date.now() - options.startedAtMs)
+    if (attempt > 0 && remainingBudgetMs <= MIN_RETRY_BUDGET_MS) {
+      break
+    }
+
+    const requestBody = buildCompletionRequestBody({
+      model: options.model,
+      technicalPrompt: options.technicalPrompt,
+      reasoningEffort: options.requestState.currentEffort,
+      useLegacyMaxTokens
+    })
+
+    try {
+      const attemptSignal = AbortSignal.timeout(Math.max(1, remainingBudgetMs))
+      options.requestState.lastAttemptSignal = attemptSignal
+      const completion = await options.client.chat.completions.create(requestBody, {
+        signal: attemptSignal
+      })
+      setModelCapabilityCache(options.capabilityKey, options.requestState.currentEffort ?? null)
+      return completion
+    } catch (err) {
+      if (!useLegacyMaxTokens && isMaxCompletionTokensRejection(err)) {
+        useLegacyMaxTokens = true
+        rememberLegacyMaxTokensModel(options.capabilityKey)
+        logExternalEvent({
+          level: 'debug',
+          service: 'ai',
+          event: 'max_completion_tokens_fallback',
+          meta: {
+            target: options.target,
+            model: options.model,
+            reportId: options.reportId
+          }
+        })
+        continue
+      }
+
+      const rejection = classifyReasoningEffortRejection(err)
+      if (rejection === 'value_unsupported' && options.requestState.currentEffort === 'none') {
+        options.requestState.currentEffort = 'low'
+        setModelCapabilityCache(options.capabilityKey, 'low')
+        logExternalEvent({
+          level: 'debug',
+          service: 'ai',
+          event: 'reasoning_effort_fallback',
+          meta: {
+            target: options.target,
+            model: options.model,
+            reportId: options.reportId,
+            nextEffort: 'low'
+          }
+        })
+        continue
+      }
+
+      if (rejection && options.requestState.currentEffort !== undefined) {
+        options.requestState.currentEffort = undefined
+        setModelCapabilityCache(options.capabilityKey, null)
+        logExternalEvent({
+          level: 'debug',
+          service: 'ai',
+          event: 'reasoning_effort_fallback',
+          meta: {
+            target: options.target,
+            model: options.model,
+            reportId: options.reportId,
+            nextEffort: 'omitted'
+          }
+        })
+        continue
+      }
+
+      throw err
+    }
+  }
+
+  throw new OpenAI.APIConnectionTimeoutError()
 }
 
 function setModelCapabilityCache(
@@ -363,85 +537,28 @@ export async function simplifyMerapiReport(
   const startedAtMs = Date.now()
 
   const runSimplify = async (): Promise<SimplifiedExplanation> => {
-    let currentEffort: DynamicReasoningEffort | undefined = modelReasoningEffortCache.has(
-      capabilityKey
-    )
-      ? (modelReasoningEffortCache.get(capabilityKey) ?? undefined)
-      : inferInitialReasoningEffort(model)
-    let lastAttemptSignal: AbortSignal | null = null
+    const requestState: {
+      currentEffort: DynamicReasoningEffort | undefined
+      lastAttemptSignal: AbortSignal | null
+    } = {
+      currentEffort: modelReasoningEffortCache.has(capabilityKey)
+        ? (modelReasoningEffortCache.get(capabilityKey) ?? undefined)
+        : inferInitialReasoningEffort(model),
+      lastAttemptSignal: null
+    }
 
     try {
-      let completion: Awaited<ReturnType<AiChatClient['chat']['completions']['create']>> | null =
-        null
-
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        const remainingBudgetMs = effectiveTimeoutMs - (Date.now() - startedAtMs)
-        if (attempt > 0 && remainingBudgetMs <= MIN_RETRY_BUDGET_MS) {
-          break
-        }
-
-        const requestBody: ChatCompletionCreateParamsNonStreaming = {
-          model,
-          temperature: 0.2,
-          max_tokens: 1500,
-          messages: [
-            { role: 'system', content: SYSTEM_PROMPT },
-            { role: 'user', content: technicalPrompt }
-          ],
-          ...(currentEffort ? { reasoning_effort: currentEffort } : {})
-        }
-
-        try {
-          const attemptSignal = AbortSignal.timeout(Math.max(1, remainingBudgetMs))
-          lastAttemptSignal = attemptSignal
-          completion = await client.chat.completions.create(requestBody, {
-            signal: attemptSignal
-          })
-          setModelCapabilityCache(capabilityKey, currentEffort ?? null)
-          break
-        } catch (err) {
-          const rejection = classifyReasoningEffortRejection(err)
-          if (rejection === 'value_unsupported' && currentEffort === 'none') {
-            currentEffort = 'low'
-            setModelCapabilityCache(capabilityKey, 'low')
-            logExternalEvent({
-              level: 'debug',
-              service: 'ai',
-              event: 'reasoning_effort_fallback',
-              meta: {
-                target,
-                model,
-                reportId: official.reportId,
-                nextEffort: 'low'
-              }
-            })
-            continue
-          }
-
-          if (rejection && currentEffort !== undefined) {
-            currentEffort = undefined
-            setModelCapabilityCache(capabilityKey, null)
-            logExternalEvent({
-              level: 'debug',
-              service: 'ai',
-              event: 'reasoning_effort_fallback',
-              meta: {
-                target,
-                model,
-                reportId: official.reportId,
-                nextEffort: 'omitted'
-              }
-            })
-            continue
-          }
-
-          throw err
-        }
-      }
-
-      if (!completion) {
-        throw new OpenAI.APIConnectionTimeoutError()
-      }
+      const completion = await requestAiCompletion({
+        client,
+        model,
+        technicalPrompt,
+        capabilityKey,
+        target,
+        reportId: official.reportId,
+        effectiveTimeoutMs,
+        startedAtMs,
+        requestState
+      })
 
       const rawContent = completion.choices?.[0]?.message?.content ?? ''
       const check = validateAiExplanation(rawContent, official)
@@ -455,7 +572,7 @@ export async function simplifyMerapiReport(
           meta: {
             target,
             model,
-            ...(currentEffort ? { reasoningEffort: currentEffort } : {}),
+            ...(requestState.currentEffort ? { reasoningEffort: requestState.currentEffort } : {}),
             reportId: official.reportId,
             reason: check.reason,
             rawLength: rawContent.length,
@@ -482,7 +599,7 @@ export async function simplifyMerapiReport(
           meta: {
             target,
             model,
-            ...(currentEffort ? { reasoningEffort: currentEffort } : {}),
+            ...(requestState.currentEffort ? { reasoningEffort: requestState.currentEffort } : {}),
             reportId: official.reportId,
             reason: check.guidanceRejectedReason ?? 'Panduan AI gagal validasi fakta.',
             rawLength: rawContent.length,
@@ -521,7 +638,7 @@ export async function simplifyMerapiReport(
         meta: {
           target,
           model,
-          ...(currentEffort ? { reasoningEffort: currentEffort } : {}),
+          ...(requestState.currentEffort ? { reasoningEffort: requestState.currentEffort } : {}),
           reportId: official.reportId,
           guidanceSource: guidance.source,
           guidancePointsCount: guidance.points.length,
@@ -530,7 +647,7 @@ export async function simplifyMerapiReport(
       })
       return validExplanation
     } catch (err) {
-      const timedOut = isAiTimeoutError(err) || Boolean(lastAttemptSignal?.aborted)
+      const timedOut = isAiTimeoutError(err) || Boolean(requestState.lastAttemptSignal?.aborted)
       const errObj = err as { status?: unknown } | null
       const errStatus =
         typeof errObj?.status === 'number' && Number.isFinite(errObj.status)
@@ -545,7 +662,7 @@ export async function simplifyMerapiReport(
         meta: {
           target,
           model,
-          ...(currentEffort ? { reasoningEffort: currentEffort } : {}),
+          ...(requestState.currentEffort ? { reasoningEffort: requestState.currentEffort } : {}),
           reportId: official.reportId,
           ...extractErrorDetails(err)
         }

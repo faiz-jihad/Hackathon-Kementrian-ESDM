@@ -1,4 +1,4 @@
-import type { MerapiReportApiResponse } from '../../../shared/types/merapi'
+import type { MerapiReportApiResponse } from '#shared/types/merapi'
 import { simplifyMerapiReport } from '../../utils/aiSimplifier'
 import { extractErrorDetails, logExternalEvent } from '../../utils/externalLogger'
 import { fetchLatestMerapiFromMagma, MagmaUpstreamError } from '../../utils/magma'

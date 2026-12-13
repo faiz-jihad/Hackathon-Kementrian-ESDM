@@ -1,5 +1,5 @@
-import { EMPTY_OPTIONAL_TEXT } from '../../shared/constants/merapi.ts'
-import type { ActivityLevel, OfficialMerapiReport } from '../../shared/types/merapi'
+import { EMPTY_OPTIONAL_TEXT } from '#shared/constants/merapi.ts'
+import type { ActivityLevel, OfficialMerapiReport } from '#shared/types/merapi'
 import {
   createExternalTimer,
   extractErrorDetails,

@@ -1,10 +1,10 @@
-import { EMPTY_OPTIONAL_TEXT } from '../../shared/constants/merapi'
-import { SIMULATION_MERAPI_BUNDLE } from '../../shared/data/simulation'
+import { EMPTY_OPTIONAL_TEXT } from '#shared/constants/merapi'
+import { SIMULATION_MERAPI_BUNDLE } from '#shared/data/simulation'
 import type {
   DataOrigin,
   MerapiReportApiResponse,
   MerapiReportBundle
-} from '../../shared/types/merapi'
+} from '#shared/types/merapi'
 import {
   isRecordStale,
   isValidCachedRecord,
@@ -47,7 +47,7 @@ export function useMerapiReport() {
   function announce(message: string): void {
     const token = ++announcementToken
     liveAnnouncement.value = ''
-    nextTick(() => {
+    void nextTick(() => {
       if (token === announcementToken) {
         liveAnnouncement.value = message
       }
@@ -102,57 +102,7 @@ export function useMerapiReport() {
     const query = params.toString()
     const url = query ? `/api/merapi/report?${query}` : '/api/merapi/report'
 
-    try {
-      const response = await $fetch<MerapiReportApiResponse>(url, {
-        timeout: CLIENT_FETCH_TIMEOUT_MS,
-        retry: 0
-      })
-      const canUseUnchangedCache = Boolean(
-        response.status === 'unchanged' &&
-          canReuseCachedAi &&
-          cachedRecord &&
-          response.official?.reportId === cachedRecord.official.reportId &&
-          response.official.hazardPotential === cachedRecord.official.hazardPotential &&
-          response.official.recommendations === cachedRecord.official.recommendations
-      )
-      const nextExplanation =
-        canUseUnchangedCache && cachedRecord
-          ? cachedRecord.explanation
-          : response.explanation
-
-      if (!nextExplanation) {
-        throw new Error('Respons server tidak menyertakan penjelasan.')
-      }
-
-      if (
-        !isValidCachedRecord({
-          id: 'latest',
-          official: response.official,
-          explanation: nextExplanation,
-          syncedAtIso: response.syncedAtIso
-        })
-      ) {
-        throw new Error('Struktur laporan dari server tidak valid.')
-      }
-
-      const nextBundle: MerapiReportBundle = {
-        origin: 'online',
-        official: response.official,
-        explanation: nextExplanation,
-        syncedAtIso: response.syncedAtIso,
-        isStale: isRecordStale(response.official)
-      }
-
-      bundle.value = nextBundle
-      lastErrorNotice.value = null
-      await saveReportPair(response.official, nextExplanation, response.syncedAtIso)
-      sendConnectionTelemetry('online')
-
-      if (options.isManual) {
-        announce(`Laporan terbaru Gunung Merapi berhasil dimuat (${response.official.reportTimeWib}).`)
-      }
-      return true
-    } catch {
+    function applySyncFailureFallback(): false {
       const hasValidLiveReport =
         bundle.value.origin !== 'offline-simulation' &&
         bundle.value.official.reportId !== SIMULATION_MERAPI_BUNDLE.official.reportId
@@ -185,6 +135,58 @@ export function useMerapiReport() {
         announce(lastErrorNotice.value)
       }
       return false
+    }
+
+    try {
+      const response = await $fetch<MerapiReportApiResponse>(url, {
+        timeout: CLIENT_FETCH_TIMEOUT_MS,
+        retry: 0
+      })
+      const canUseUnchangedCache = Boolean(
+        response.status === 'unchanged' &&
+          canReuseCachedAi &&
+          cachedRecord &&
+          response.official?.reportId === cachedRecord.official.reportId &&
+          response.official.hazardPotential === cachedRecord.official.hazardPotential &&
+          response.official.recommendations === cachedRecord.official.recommendations
+      )
+      const nextExplanation =
+        canUseUnchangedCache && cachedRecord
+          ? cachedRecord.explanation
+          : response.explanation
+
+      if (!nextExplanation) {
+        return applySyncFailureFallback()
+      }
+
+      if (
+        !isValidCachedRecord({
+          id: 'latest',
+          official: response.official,
+          explanation: nextExplanation,
+          syncedAtIso: response.syncedAtIso
+        })
+      ) {
+        return applySyncFailureFallback()
+      }
+
+      bundle.value = {
+        origin: 'online',
+        official: response.official,
+        explanation: nextExplanation,
+        syncedAtIso: response.syncedAtIso,
+        isStale: isRecordStale(response.official)
+      }
+      lastErrorNotice.value = null
+      await saveReportPair(response.official, nextExplanation, response.syncedAtIso)
+      sendConnectionTelemetry('online')
+
+      if (options.isManual) {
+        announce(`Laporan terbaru Gunung Merapi berhasil dimuat (${response.official.reportTimeWib}).`)
+      }
+      return true
+    } catch {
+      return applySyncFailureFallback()
     }
   }
 

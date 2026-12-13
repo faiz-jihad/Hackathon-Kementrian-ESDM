@@ -1,9 +1,9 @@
-import { DEFAULT_EDGE_TTS_VOICE } from '../../shared/constants/merapi.ts'
+import { DEFAULT_EDGE_TTS_VOICE } from '#shared/constants/merapi.ts'
 import type {
   EdgeTtsVoiceId,
   MerapiReportBundle,
   MerapiTtsRequestPayload
-} from '../../shared/types/merapi'
+} from '#shared/types/merapi'
 import {
   buildMerapiSpeechChunks,
   buildMerapiSpeechText,

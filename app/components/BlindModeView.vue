@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { MerapiReportBundle } from '../../shared/types/merapi'
+import type { MerapiReportBundle } from '#shared/types/merapi'
 
 const props = defineProps<{
   bundle: MerapiReportBundle

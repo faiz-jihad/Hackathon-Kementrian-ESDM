@@ -1,4 +1,4 @@
-import type { TelemetryEventPayload, TelemetrySummary } from '../../shared/types/merapi'
+import type { TelemetryEventPayload, TelemetrySummary } from '#shared/types/merapi'
 
 function createInitialSummary(): TelemetrySummary {
   return {

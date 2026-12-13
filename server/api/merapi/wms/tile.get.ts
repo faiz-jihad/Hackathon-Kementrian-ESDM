@@ -1,21 +1,11 @@
 import { SOURCE_LABEL } from '../../../utils/magma'
 import { getWmsTile, isAllowedWmsLayer, isWithinMerapiGrid } from '../../../utils/wmsCache'
+import { parseMerapiTileCoordinates, setWmsTileCacheHeaders } from '../../../utils/wmsHttp'
 
 export default defineEventHandler(async (event) => {
   const query = getQuery(event)
   const layer = typeof query.layer === 'string' ? query.layer.trim() : ''
-  const xRaw = typeof query.x === 'string' ? query.x.trim() : ''
-  const yRaw = typeof query.y === 'string' ? query.y.trim() : ''
-
-  if (!/^-?\d+$/.test(xRaw) || !/^-?\d+$/.test(yRaw)) {
-    throw createError({
-      statusCode: 400,
-      statusMessage: 'Koordinat tile x dan y harus berupa bilangan bulat.'
-    })
-  }
-
-  const x = Number(xRaw)
-  const y = Number(yRaw)
+  const { x, y } = parseMerapiTileCoordinates(query)
 
   if (!isAllowedWmsLayer(layer) || !isWithinMerapiGrid(x, y)) {
     throw createError({
@@ -31,18 +21,7 @@ export default defineEventHandler(async (event) => {
 
   try {
     const tile = await getWmsTile({ baseUrl, layer, x, y })
-    const expiresMs = Date.parse(tile.expiresAtIso)
-    const remainingSec = Number.isNaN(expiresMs)
-      ? 0
-      : Math.max(0, Math.floor((expiresMs - Date.now()) / 1000))
-
-    setResponseHeader(event, 'Content-Type', tile.contentType)
-    setResponseHeader(event, 'X-Content-Type-Options', 'nosniff')
-    setResponseHeader(
-      event,
-      'Cache-Control',
-      remainingSec > 0 ? `public, max-age=${remainingSec}, must-revalidate` : 'no-store'
-    )
+    setWmsTileCacheHeaders(event, tile.contentType, tile.expiresAtIso)
     setResponseHeader(event, 'X-Merapi-Source', SOURCE_LABEL)
     setResponseHeader(event, 'X-Merapi-Updated-At', tile.fetchedAtIso)
     setResponseHeader(event, 'X-Merapi-Expires-At', tile.expiresAtIso)

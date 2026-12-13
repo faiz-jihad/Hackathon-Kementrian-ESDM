@@ -2,6 +2,9 @@
   "name": "nuxt-starter-esdm",
   "type": "module",
   "private": true,
+  "imports": {
+    "#shared/*": "./shared/*"
+  },
   "scripts": {
     "build": "nuxt build",
     "dev": "nuxt dev",
@@ -24,5 +27,8 @@
   "overrides": {
     "tar": "^8.1.7",
     "minimatch": "^11.0.12"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12"
   }
 }

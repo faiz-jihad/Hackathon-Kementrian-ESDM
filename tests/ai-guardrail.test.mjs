@@ -279,7 +279,9 @@ test('validateAiExplanation triggers partial guidance fallback when distances, r
 })
 
 test('buildStaticFallbackExplanation provides valid observation templates and official guidance fallback for levels 1 to 4', () => {
-  for (const level of [1, 2, 3, 4]) {
+  /** @type {(1 | 2 | 3 | 4)[]} */
+  const levels = [1, 2, 3, 4]
+  for (const level of levels) {
     const report = { ...officialSample, activityLevel: level }
     const fallback = buildStaticFallbackExplanation(report, 'Test fallback')
     assert.equal(fallback.source, 'fallback-template')
@@ -474,7 +476,7 @@ test('simplifyMerapiReport classifies timeouts, handles partial fallback without
   assert.equal(okResult.guidance.source, 'ai')
   assert.equal(okResult.guidance.points.length, 2)
   assert.equal(capturedBody?.reasoning_effort, 'low')
-  assert.equal(capturedBody?.max_tokens, 1500)
+  assert.equal(capturedBody?.max_completion_tokens, 1500)
 
   // Full AI success IS cached: subsequent call does not invoke client.
   const cachedResult = await simplifyMerapiReport(
@@ -498,6 +500,72 @@ test('simplifyMerapiReport classifies timeouts, handles partial fallback without
   )
   assert.equal(cachedResult.source, 'ai')
   assert.equal(cachedResult.guidance.source, 'ai')
+})
+
+test('simplifyMerapiReport falls back from max_completion_tokens to legacy max_tokens and caches provider capability', async () => {
+  /** @type {Array<Record<string, unknown>>} */
+  const capturedBodies = []
+  let callCount = 0
+  const legacyConfig = {
+    baseUrl: 'https://legacy-ai.example/v1',
+    apiKey: 'test-key',
+    model: 'legacy-chat-model'
+  }
+  const createLegacyClient = () => ({
+    chat: {
+      completions: {
+        create: async (body) => {
+          callCount += 1
+          capturedBodies.push({ ...body })
+          if ('max_completion_tokens' in body) {
+            const err = new Error("Unsupported parameter: 'max_completion_tokens' is not supported.")
+            err.status = 400
+            err.param = 'max_completion_tokens'
+            err.code = 'unsupported_parameter'
+            throw err
+          }
+          return {
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    guidance: buildValidGuidancePoints(),
+                    observations: buildValidObservationPoints()
+                  })
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  })
+
+  const firstResult = await simplifyMerapiReport(officialSample, legacyConfig, {
+    createClient: createLegacyClient
+  })
+
+  assert.equal(callCount, 2)
+  assert.equal(firstResult.source, 'ai')
+  assert.equal(firstResult.guidance.source, 'ai')
+  assert.equal(capturedBodies[0]?.max_completion_tokens, 1500)
+  assert.equal(capturedBodies[0]?.max_tokens, undefined)
+  assert.equal(capturedBodies[1]?.max_completion_tokens, undefined)
+  assert.equal(capturedBodies[1]?.max_tokens, 1500)
+
+  // Subsequent report with the same provider/model uses cached legacy max_tokens directly.
+  const secondReport = {
+    ...officialSample,
+    reportId: 'merapi-legacy-max-tokens-cache-check'
+  }
+  const secondResult = await simplifyMerapiReport(secondReport, legacyConfig, {
+    createClient: createLegacyClient
+  })
+
+  assert.equal(callCount, 3)
+  assert.equal(secondResult.source, 'ai')
+  assert.equal(capturedBodies[2]?.max_completion_tokens, undefined)
+  assert.equal(capturedBodies[2]?.max_tokens, 1500)
 })
 
 test('stripJsonCodeFences handles unclosed fences linearly without ReDoS and rejects non-JSON fast', () => {

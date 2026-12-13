@@ -1,5 +1,5 @@
-import { EMPTY_OPTIONAL_TEXT } from '../../shared/constants/merapi.ts'
-import type { MerapiReportBundle, SimplifiedPoint } from '../../shared/types/merapi'
+import { EMPTY_OPTIONAL_TEXT } from '#shared/constants/merapi.ts'
+import type { MerapiReportBundle, SimplifiedPoint } from '#shared/types/merapi'
 import { hasSimplifiedGuidancePoints } from '../composables/useOfficialReportPresentation.ts'
 
 export const DEFAULT_TTS_CHUNK_MAX_LENGTH = 180

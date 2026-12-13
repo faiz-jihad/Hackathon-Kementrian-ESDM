@@ -1,11 +1,11 @@
-import { EDGE_TTS_VOICES } from '../../shared/constants/merapi.ts'
+import { EDGE_TTS_VOICES } from '#shared/constants/merapi.ts'
 import type {
   EdgeTtsVoiceId,
   OfficialMerapiReport,
   PointIcon,
   SimplifiedExplanation,
   SimplifiedPoint
-} from '../../shared/types/merapi'
+} from '#shared/types/merapi'
 
 const ALLOWED_POINT_ICONS = new Set<PointIcon>(['volcano', 'activity', 'wind', 'shield', 'info'])
 const ALLOWED_EDGE_VOICES = new Set<EdgeTtsVoiceId>(EDGE_TTS_VOICES.map((voice) => voice.id))
@@ -181,14 +181,11 @@ export function isValidCachedRecord(record: unknown): record is CachedReportReco
   if (guidance.source !== 'official-fallback' && guidance.points.length === 0) {
     return false
   }
-  if (
-    !Array.isArray(explanation.points) ||
-    explanation.points.length === 0 ||
-    !explanation.points.every(isValidSimplifiedPoint)
-  ) {
-    return false
-  }
-  return true
+  return (
+    Array.isArray(explanation.points) &&
+    explanation.points.length > 0 &&
+    explanation.points.every(isValidSimplifiedPoint)
+  )
 }
 
 export function isRecordStale(official: OfficialMerapiReport, nowMs = Date.now()): boolean {

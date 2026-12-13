@@ -3,8 +3,8 @@ import { EdgeTTS } from 'node-edge-tts'
 import {
   DEFAULT_EDGE_TTS_VOICE,
   EDGE_TTS_VOICES
-} from '../../shared/constants/merapi.ts'
-import type { EdgeTtsVoiceId } from '../../shared/types/merapi'
+} from '#shared/constants/merapi.ts'
+import type { EdgeTtsVoiceId } from '#shared/types/merapi'
 import {
   createExternalTimer,
   extractErrorDetails,
@@ -267,8 +267,9 @@ export async function synthesizeIndonesianSpeech(
     const timer = createExternalTimer()
     const impl = options.synthesizeImpl ?? defaultSynthesizeImpl
 
+    let audio: Buffer
     try {
-      const audio = await withHardTimeout(
+      audio = await withHardTimeout(
         (signal) =>
           impl({
             text: sanitizedText,
@@ -278,67 +279,6 @@ export async function synthesizeIndonesianSpeech(
           }),
         EDGE_TTS_TIMEOUT_MS
       )
-
-      if (!Buffer.isBuffer(audio) || audio.byteLength === 0) {
-        logExternalEvent({
-          level: 'warn',
-          service: 'tts',
-          event: 'empty_audio',
-          status: 502,
-          durationMs: timer.elapsedMs(),
-          meta: {
-            voice: resolvedVoice,
-            textLength: sanitizedText.length,
-            ...(reportId ? { reportId } : {})
-          }
-        })
-        throw new EdgeTtsError('Layanan audio sementara tidak tersedia.', 502)
-      }
-
-      if (audio.byteLength > EDGE_TTS_MAX_AUDIO_BYTES) {
-        logExternalEvent({
-          level: 'warn',
-          service: 'tts',
-          event: 'oversized_audio',
-          status: 502,
-          durationMs: timer.elapsedMs(),
-          meta: {
-            voice: resolvedVoice,
-            textLength: sanitizedText.length,
-            bytes: audio.byteLength,
-            ...(reportId ? { reportId } : {})
-          }
-        })
-        throw new EdgeTtsError('Layanan audio sementara tidak tersedia.', 502)
-      }
-
-      if (audioCache.size >= EDGE_TTS_MAX_CACHE_ENTRIES) {
-        const oldestKey = audioCache.keys().next().value
-        if (oldestKey) {
-          audioCache.delete(oldestKey)
-        }
-      }
-      audioCache.set(cacheKey, {
-        audio,
-        voice: resolvedVoice,
-        createdAtMs: now()
-      })
-
-      logExternalEvent({
-        level: 'info',
-        service: 'tts',
-        event: 'synthesize_success',
-        status: 200,
-        durationMs: timer.elapsedMs(),
-        meta: {
-          voice: resolvedVoice,
-          textLength: sanitizedText.length,
-          bytes: audio.byteLength,
-          ...(reportId ? { reportId } : {})
-        }
-      })
-
-      return audio
     } catch (err) {
       if (err instanceof EdgeTtsError) {
         if (err.statusCode === 504) {
@@ -376,6 +316,67 @@ export async function synthesizeIndonesianSpeech(
 
       throw new EdgeTtsError('Layanan audio sementara tidak tersedia.', status)
     }
+
+    if (!Buffer.isBuffer(audio) || audio.byteLength === 0) {
+      logExternalEvent({
+        level: 'warn',
+        service: 'tts',
+        event: 'empty_audio',
+        status: 502,
+        durationMs: timer.elapsedMs(),
+        meta: {
+          voice: resolvedVoice,
+          textLength: sanitizedText.length,
+          ...(reportId ? { reportId } : {})
+        }
+      })
+      throw new EdgeTtsError('Layanan audio sementara tidak tersedia.', 502)
+    }
+
+    if (audio.byteLength > EDGE_TTS_MAX_AUDIO_BYTES) {
+      logExternalEvent({
+        level: 'warn',
+        service: 'tts',
+        event: 'oversized_audio',
+        status: 502,
+        durationMs: timer.elapsedMs(),
+        meta: {
+          voice: resolvedVoice,
+          textLength: sanitizedText.length,
+          bytes: audio.byteLength,
+          ...(reportId ? { reportId } : {})
+        }
+      })
+      throw new EdgeTtsError('Layanan audio sementara tidak tersedia.', 502)
+    }
+
+    if (audioCache.size >= EDGE_TTS_MAX_CACHE_ENTRIES) {
+      const oldestKey = audioCache.keys().next().value
+      if (oldestKey) {
+        audioCache.delete(oldestKey)
+      }
+    }
+    audioCache.set(cacheKey, {
+      audio,
+      voice: resolvedVoice,
+      createdAtMs: now()
+    })
+
+    logExternalEvent({
+      level: 'info',
+      service: 'tts',
+      event: 'synthesize_success',
+      status: 200,
+      durationMs: timer.elapsedMs(),
+      meta: {
+        voice: resolvedVoice,
+        textLength: sanitizedText.length,
+        bytes: audio.byteLength,
+        ...(reportId ? { reportId } : {})
+      }
+    })
+
+    return audio
   }
 
   const inFlightPromise = runSynthesis().finally(() => {

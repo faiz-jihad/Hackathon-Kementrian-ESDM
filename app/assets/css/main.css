@@ -132,7 +132,7 @@ summary:focus-visible,
 }
 
 .official-verbatim-text {
-  font-family: var(--bs-font-sans-serif);
+  font-family: var(--bs-font-sans-serif), sans-serif;
   white-space: pre-line;
   overflow-wrap: anywhere;
   font-size: 1rem;

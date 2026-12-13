@@ -1,9 +1,9 @@
-import { EMPTY_OPTIONAL_TEXT } from '../../shared/constants/merapi.ts'
+import { EMPTY_OPTIONAL_TEXT } from '#shared/constants/merapi.ts'
 import type {
   ActivityLevel,
   MerapiReportBundle,
   SimplifiedExplanation
-} from '../../shared/types/merapi'
+} from '#shared/types/merapi'
 
 export const LEVEL_ICON: Record<ActivityLevel, string> = {
   1: 'bi-check-circle-fill',

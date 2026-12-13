@@ -86,15 +86,15 @@ export default defineNuxtPlugin(() => {
   })
 
   if (import.meta.dev) {
-    cleanupDevServiceWorkers()
+    void cleanupDevServiceWorkers()
     return
   }
 
   if (document.readyState === 'complete') {
-    registerServiceWorker()
+    void registerServiceWorker()
   } else {
     window.addEventListener('load', () => {
-      registerServiceWorker()
+      void registerServiceWorker()
     }, { once: true })
   }
 })

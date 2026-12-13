@@ -1,19 +1,8 @@
 import { getBasemapTile, isWithinMerapiGrid } from '../../../utils/wmsCache'
+import { parseMerapiTileCoordinates, setWmsTileCacheHeaders } from '../../../utils/wmsHttp'
 
 export default defineEventHandler(async (event) => {
-  const query = getQuery(event)
-  const xRaw = typeof query.x === 'string' ? query.x.trim() : ''
-  const yRaw = typeof query.y === 'string' ? query.y.trim() : ''
-
-  if (!/^-?\d+$/.test(xRaw) || !/^-?\d+$/.test(yRaw)) {
-    throw createError({
-      statusCode: 400,
-      statusMessage: 'Koordinat tile x dan y harus berupa bilangan bulat.'
-    })
-  }
-
-  const x = Number(xRaw)
-  const y = Number(yRaw)
+  const { x, y } = parseMerapiTileCoordinates(getQuery(event))
 
   if (!isWithinMerapiGrid(x, y)) {
     throw createError({
@@ -24,18 +13,7 @@ export default defineEventHandler(async (event) => {
 
   try {
     const tile = await getBasemapTile({ x, y })
-    const expiresMs = Date.parse(tile.expiresAtIso)
-    const remainingSec = Number.isNaN(expiresMs)
-      ? 0
-      : Math.max(0, Math.floor((expiresMs - Date.now()) / 1000))
-
-    setResponseHeader(event, 'Content-Type', tile.contentType)
-    setResponseHeader(event, 'X-Content-Type-Options', 'nosniff')
-    setResponseHeader(
-      event,
-      'Cache-Control',
-      remainingSec > 0 ? `public, max-age=${remainingSec}, must-revalidate` : 'no-store'
-    )
+    setWmsTileCacheHeaders(event, tile.contentType, tile.expiresAtIso)
     setResponseHeader(event, 'X-Basemap-Provider', tile.provider)
     return Buffer.from(tile.buffer)
   } catch {

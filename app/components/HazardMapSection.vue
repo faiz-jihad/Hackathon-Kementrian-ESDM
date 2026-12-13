@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { WmsLayerKey, WmsMetaResponse } from '../../shared/types/merapi'
+import type { WmsLayerKey, WmsMetaResponse } from '#shared/types/merapi'
 
 const MERAPI_SUMMIT_LAT = -7.5407
 const MERAPI_SUMMIT_LNG = 110.4457

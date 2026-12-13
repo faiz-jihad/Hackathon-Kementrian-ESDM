@@ -1,4 +1,4 @@
-import type { AccessibilityMode } from '../../shared/types/merapi'
+import type { AccessibilityMode } from '#shared/types/merapi'
 
 const MODE_STORAGE_KEY = 'ima_accessibility_mode_v1'
 

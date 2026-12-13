@@ -4,7 +4,7 @@ import type {
   SimplifiedExplanation,
   SimplifiedGuidance,
   SimplifiedPoint
-} from '../../shared/types/merapi'
+} from '#shared/types/merapi'
 
 export const OFFICIAL_GUIDANCE_FALLBACK_NOTICE =
   'Ringkasan bahasa sederhana belum tersedia. Menampilkan potensi bahaya dan rekomendasi resmi PVMBG apa adanya.'

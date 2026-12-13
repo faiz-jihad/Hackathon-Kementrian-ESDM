@@ -31,10 +31,7 @@ function isCacheCompatibleWithRequest(request, response) {
     return false
   }
   const contentType = (response.headers.get('content-type') || '').toLowerCase()
-  if (request.destination === 'script' && contentType.includes('text/css')) {
-    return false
-  }
-  return true
+  return !(request.destination === 'script' && contentType.includes('text/css'))
 }
 
 self.addEventListener('install', (event) => {
@@ -60,7 +57,9 @@ self.addEventListener('message', (event) => {
     return
   }
 
+  /** @type {string[]} */
   const safeUrls = event.data.urls.filter(
+    /** @returns {rawUrl is string} */
     (rawUrl) =>
       typeof rawUrl === 'string' &&
       rawUrl.startsWith('/') &&

@@ -1,4 +1,4 @@
-import type { WmsLayerKey, WmsLayerOption, WmsMetaResponse } from '../../shared/types/merapi'
+import type { WmsLayerKey, WmsLayerOption, WmsMetaResponse } from '#shared/types/merapi'
 import {
   createExternalTimer,
   extractErrorDetails,
@@ -576,6 +576,64 @@ function hasValidBasemapImageBytes(buffer: Uint8Array, mimeType: 'image/png' | '
   return mimeType === 'image/png' ? hasPngSignature(buffer) : hasJpegSignature(buffer)
 }
 
+async function fetchValidatedBasemapTile(options: {
+  fetchImpl: typeof fetch
+  tileUrl: string
+  provider: BasemapProvider
+}): Promise<{ buffer: Uint8Array; mimeType: 'image/png' | 'image/jpeg'; status: number }> {
+  const response = await options.fetchImpl(options.tileUrl, {
+    headers: {
+      Accept: 'image/png,image/jpeg;q=0.9',
+      'User-Agent': BASEMAP_USER_AGENT
+    },
+    redirect: 'manual',
+    signal: AbortSignal.timeout(WMS_TIMEOUT_MS)
+  })
+
+  let bodyConsumed = false
+  try {
+    if (response.status >= 300 && response.status < 400) {
+      throw new Error(`Provider ${options.provider} mengembalikan redirect HTTP ${response.status}.`)
+    }
+
+    if (!response.ok) {
+      throw new Error(`Provider ${options.provider} mengembalikan HTTP ${response.status}.`)
+    }
+
+    const mimeType = normalizeBasemapContentType(response.headers.get('content-type') || '')
+    if (!mimeType) {
+      throw new Error(`Provider ${options.provider} mengembalikan tipe konten bukan gambar.`)
+    }
+
+    const contentLengthRaw = response.headers.get('content-length')
+    if (contentLengthRaw !== null) {
+      const contentLength = Number(contentLengthRaw)
+      if (Number.isFinite(contentLength) && contentLength > MAX_WMS_TILE_BYTES) {
+        throw new Error(`Ukuran tile peta dasar dari ${options.provider} melebihi batas aman.`)
+      }
+    }
+
+    bodyConsumed = true
+    const buffer = await readBoundedBytes(response, MAX_WMS_TILE_BYTES)
+    if (!buffer) {
+      throw new Error(`Ukuran tile peta dasar dari ${options.provider} melebihi batas aman.`)
+    }
+    if (!hasValidBasemapImageBytes(buffer, mimeType)) {
+      throw new Error(`Berkas tile peta dasar dari ${options.provider} bukan gambar valid.`)
+    }
+
+    return {
+      buffer,
+      mimeType,
+      status: response.status
+    }
+  } finally {
+    if (!bodyConsumed && !response.bodyUsed) {
+      await response.body?.cancel().catch(() => {})
+    }
+  }
+}
+
 export async function getBasemapTile(options: {
   x: number
   y: number
@@ -635,85 +693,45 @@ export async function getBasemapTile(options: {
         const timer = createExternalTimer()
 
         try {
-          const response = await fetchImpl(tileUrl, {
-            headers: {
-              Accept: 'image/png,image/jpeg;q=0.9',
-              'User-Agent': BASEMAP_USER_AGENT
-            },
-            redirect: 'manual',
-            signal: AbortSignal.timeout(WMS_TIMEOUT_MS)
+          const { buffer, mimeType, status } = await fetchValidatedBasemapTile({
+            fetchImpl,
+            tileUrl,
+            provider
           })
 
-          let bodyConsumed = false
-          try {
-            if (response.status >= 300 && response.status < 400) {
-              throw new Error(`Provider ${provider} mengembalikan redirect HTTP ${response.status}.`)
-            }
+          const completedMs = now()
+          const expiresAtMs = completedMs + WMS_CACHE_TTL_MS
 
-            if (!response.ok) {
-              throw new Error(`Provider ${provider} mengembalikan HTTP ${response.status}.`)
-            }
+          basemapCache.set(cacheKey, {
+            buffer,
+            contentType: mimeType,
+            provider,
+            fetchedAtMs: completedMs,
+            expiresAtMs
+          })
 
-            const mimeType = normalizeBasemapContentType(response.headers.get('content-type') || '')
-            if (!mimeType) {
-              throw new Error(`Provider ${provider} mengembalikan tipe konten bukan gambar.`)
-            }
-
-            const contentLengthRaw = response.headers.get('content-length')
-            if (contentLengthRaw !== null) {
-              const contentLength = Number(contentLengthRaw)
-              if (Number.isFinite(contentLength) && contentLength > MAX_WMS_TILE_BYTES) {
-                throw new Error(`Ukuran tile peta dasar dari ${provider} melebihi batas aman.`)
-              }
-            }
-
-            bodyConsumed = true
-            const buffer = await readBoundedBytes(response, MAX_WMS_TILE_BYTES)
-            if (!buffer) {
-              throw new Error(`Ukuran tile peta dasar dari ${provider} melebihi batas aman.`)
-            }
-            if (!hasValidBasemapImageBytes(buffer, mimeType)) {
-              throw new Error(`Berkas tile peta dasar dari ${provider} bukan gambar valid.`)
-            }
-
-            const completedMs = now()
-            const expiresAtMs = completedMs + WMS_CACHE_TTL_MS
-
-            basemapCache.set(cacheKey, {
-              buffer,
-              contentType: mimeType,
+          logExternalEvent({
+            level: 'info',
+            service: 'map-basemap',
+            event: 'tile_fetched',
+            status,
+            durationMs: timer.elapsedMs(),
+            meta: {
+              target,
               provider,
-              fetchedAtMs: completedMs,
-              expiresAtMs
-            })
-
-            logExternalEvent({
-              level: 'info',
-              service: 'map-basemap',
-              event: 'tile_fetched',
-              status: response.status,
-              durationMs: timer.elapsedMs(),
-              meta: {
-                target,
-                provider,
-                x: options.x,
-                y: options.y,
-                bytes: buffer.byteLength
-              }
-            })
-
-            return {
-              buffer,
-              contentType: mimeType,
-              provider,
-              fetchedAtIso: new Date(completedMs).toISOString(),
-              expiresAtIso: new Date(expiresAtMs).toISOString(),
-              fromCache: false
+              x: options.x,
+              y: options.y,
+              bytes: buffer.byteLength
             }
-          } finally {
-            if (!bodyConsumed && !response.bodyUsed) {
-              await response.body?.cancel().catch(() => {})
-            }
+          })
+
+          return {
+            buffer,
+            contentType: mimeType,
+            provider,
+            fetchedAtIso: new Date(completedMs).toISOString(),
+            expiresAtIso: new Date(expiresAtMs).toISOString(),
+            fromCache: false
           }
         } catch (err) {
           lastError = err instanceof Error ? err : new Error('Gagal memuat tile peta dasar.')

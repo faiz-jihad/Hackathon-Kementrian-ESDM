@@ -66,9 +66,10 @@ export default defineNuxtConfig({
   hooks: {
     'vite:extendConfig'(viteConfig) {
       // @nuxt/vite-builder 4.7.1 still sets deprecated css.devSourcemap under Vite 8.4+.
-      if (viteConfig.css?.devSourcemap !== undefined) {
-        const cssSourcemap = viteConfig.css.devSourcemap
-        delete viteConfig.css.devSourcemap
+      const cssConfig = viteConfig.css as Record<string, unknown> | undefined
+      if (cssConfig && typeof cssConfig.devSourcemap === 'boolean') {
+        const cssSourcemap = cssConfig.devSourcemap
+        delete cssConfig.devSourcemap
         const existingSourcemap = viteConfig.dev?.sourcemap
         viteConfig.dev = {
           ...viteConfig.dev,

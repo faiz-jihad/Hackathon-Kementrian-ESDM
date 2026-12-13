@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AccessibilityMode } from '../../shared/types/merapi'
+import type { AccessibilityMode } from '#shared/types/merapi'
 import type { BeforeInstallPromptEvent } from '../plugins/pwa.client'
 
 const props = defineProps<{
