@@ -58,6 +58,28 @@ export default defineNuxtConfig({
       }
     }
   },
+  vite: {
+    server: {
+      allowedHosts: ['.trycloudflare.com']
+    }
+  },
+  hooks: {
+    'vite:extendConfig'(viteConfig) {
+      // @nuxt/vite-builder 4.7.1 still sets deprecated css.devSourcemap under Vite 8.4+.
+      if (viteConfig.css?.devSourcemap !== undefined) {
+        const cssSourcemap = viteConfig.css.devSourcemap
+        delete viteConfig.css.devSourcemap
+        const existingSourcemap = viteConfig.dev?.sourcemap
+        viteConfig.dev = {
+          ...viteConfig.dev,
+          sourcemap:
+            typeof existingSourcemap === 'boolean'
+              ? { js: existingSourcemap, css: cssSourcemap }
+              : { ...existingSourcemap, css: existingSourcemap?.css ?? cssSourcemap }
+        }
+      }
+    }
+  },
   css: [
     'bootstrap/dist/css/bootstrap.min.css',
     'bootstrap-icons/font/bootstrap-icons.min.css',
