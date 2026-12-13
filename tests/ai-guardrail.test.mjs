@@ -9,8 +9,9 @@ import {
   validateAiExplanation
 } from '../server/utils/aiGuardrail.ts'
 import {
+  classifyReasoningEffortRejection,
+  inferInitialReasoningEffort,
   isAiTimeoutError,
-  normalizeReasoningEffort,
   resetAiExplanationCacheForTesting,
   simplifyMerapiReport
 } from '../server/utils/aiSimplifier.ts'
@@ -337,16 +338,31 @@ test('simplifyMerapiReport classifies timeouts, handles partial fallback without
     true
   )
   assert.equal(isAiTimeoutError(new Error('Request timed out.')), true)
-  assert.equal(normalizeReasoningEffort('LOW'), 'low')
-  assert.equal(normalizeReasoningEffort('invalid'), undefined)
+  assert.equal(inferInitialReasoningEffort('oc/deepseek-v4.1-flash-free'), 'none')
+  assert.equal(inferInitialReasoningEffort('o3-mini'), 'low')
+  assert.equal(inferInitialReasoningEffort('deepseek-r1'), 'low')
+  assert.equal(inferInitialReasoningEffort('gpt-4o-mini'), undefined)
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 400,
+      message: "Invalid value 'none' for reasoning_effort"
+    }),
+    'value_unsupported'
+  )
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 400,
+      message: "Unknown parameter: 'reasoning_effort'"
+    }),
+    'param_unsupported'
+  )
 
   const timeoutResult = await simplifyMerapiReport(
     officialSample,
     {
       baseUrl: 'https://ai.example/v1',
       apiKey: 'test-key',
-      model: 'test-model',
-      reasoningEffort: 'low'
+      model: 'o3-mini'
     },
     {
       createClient: () => ({
@@ -415,8 +431,7 @@ test('simplifyMerapiReport classifies timeouts, handles partial fallback without
     {
       baseUrl: 'https://ai.example/v1',
       apiKey: 'test-key',
-      model: 'test-model',
-      reasoningEffort: 'low'
+      model: 'o3-mini'
     },
     {
       createClient: () => ({
@@ -676,4 +691,134 @@ test('simplifyMerapiReport invalidates cache when hazardPotential changes for sa
   assert.equal(hitCount, 1)
   assert.equal(updatedResult.guidance.source, 'ai')
   assert.equal(updatedResult.guidance.points.length, 2)
+})
+
+test('simplifyMerapiReport deduplicates concurrent in-flight requests for identical reports', async () => {
+  resetAiExplanationCacheForTesting()
+  let calls = 0
+
+  const clientFactory = () => ({
+    chat: {
+      completions: {
+        create: async () => {
+          calls += 1
+          await new Promise((resolve) => setTimeout(resolve, 25))
+          return {
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    guidance: buildValidGuidancePoints(),
+                    observations: buildValidObservationPoints()
+                  })
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  })
+
+  const config = {
+    baseUrl: 'https://ai.example/v1',
+    apiKey: 'test-key',
+    model: 'test-model'
+  }
+
+  const [first, second] = await Promise.all([
+    simplifyMerapiReport(officialSample, config, { createClient: clientFactory }),
+    simplifyMerapiReport(officialSample, config, { createClient: clientFactory })
+  ])
+
+  assert.equal(calls, 1)
+  assert.equal(first.source, 'ai')
+  assert.equal(second.source, 'ai')
+  assert.deepEqual(first, second)
+})
+
+test('simplifyMerapiReport dynamically adapts and caches reasoning_effort on provider rejection', async () => {
+  resetAiExplanationCacheForTesting()
+  const validPayload = JSON.stringify({
+    guidance: buildValidGuidancePoints(),
+    observations: buildValidObservationPoints()
+  })
+
+  // Case 1: Hybrid model rejects 'none' -> downgrades to 'low', succeeds, and caches 'low'.
+  const hybridEfforts = []
+  const hybridClient = () => ({
+    chat: {
+      completions: {
+        create: async (body) => {
+          hybridEfforts.push(body.reasoning_effort ?? null)
+          if (body.reasoning_effort === 'none') {
+            const err = new Error("Invalid value 'none' for parameter 'reasoning_effort'")
+            err.status = 400
+            throw err
+          }
+          return { choices: [{ message: { content: validPayload } }] }
+        }
+      }
+    }
+  })
+
+  const hybridConfig = {
+    baseUrl: 'https://ai.example/v1',
+    apiKey: 'test-key',
+    model: 'oc/deepseek-v4.1-flash-free'
+  }
+
+  const firstHybrid = await simplifyMerapiReport(officialSample, hybridConfig, {
+    createClient: hybridClient
+  })
+  assert.equal(firstHybrid.source, 'ai')
+  assert.deepEqual(hybridEfforts, ['none', 'low'])
+
+  const secondHybrid = await simplifyMerapiReport(
+    { ...officialSample, reportId: 'MER-202612130600' },
+    hybridConfig,
+    { createClient: hybridClient }
+  )
+  assert.equal(secondHybrid.source, 'ai')
+  assert.deepEqual(hybridEfforts, ['none', 'low', 'low'])
+
+  // Case 2: Provider rejects reasoning_effort parameter -> retries without it and caches omission.
+  const unsupportedEfforts = []
+  const unsupportedClient = () => ({
+    chat: {
+      completions: {
+        create: async (body) => {
+          unsupportedEfforts.push(Object.hasOwn(body, 'reasoning_effort') ? body.reasoning_effort : 'omitted')
+          if (Object.hasOwn(body, 'reasoning_effort')) {
+            const err = new Error("Unknown parameter: 'reasoning_effort'")
+            err.status = 400
+            throw err
+          }
+          return { choices: [{ message: { content: validPayload } }] }
+        }
+      }
+    }
+  })
+
+  const customConfig = {
+    baseUrl: 'https://ai.example/v1',
+    apiKey: 'test-key',
+    model: 'gpt-5-custom'
+  }
+
+  const firstCustom = await simplifyMerapiReport(
+    { ...officialSample, reportId: 'MER-202612130601' },
+    customConfig,
+    { createClient: unsupportedClient }
+  )
+  assert.equal(firstCustom.source, 'ai')
+  assert.deepEqual(unsupportedEfforts, ['none', 'omitted'])
+
+  const secondCustom = await simplifyMerapiReport(
+    { ...officialSample, reportId: 'MER-202612130602' },
+    customConfig,
+    { createClient: unsupportedClient }
+  )
+  assert.equal(secondCustom.source, 'ai')
+  assert.deepEqual(unsupportedEfforts, ['none', 'omitted', 'omitted'])
 })

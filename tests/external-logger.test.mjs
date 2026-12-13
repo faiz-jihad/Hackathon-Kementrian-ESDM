@@ -159,8 +159,7 @@ test('MAGMA, AI, and WMS integrations emit structured external logs without leak
       {
         baseUrl: 'https://ai.example/v1',
         apiKey: secretAiKey,
-        model: 'test-model',
-        reasoningEffort: 'low'
+        model: 'o3-mini'
       },
       {
         createClient: () => ({

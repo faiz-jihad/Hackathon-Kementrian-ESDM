@@ -9,6 +9,10 @@ import {
   normalizeMagmaVarItem,
   resetMagmaCacheForTesting
 } from '../server/utils/magma.ts'
+import {
+  setExternalLogLevelForTesting,
+  setExternalLoggerSinkForTesting
+} from '../server/utils/externalLogger.ts'
 
 function createSampleVarItem(overrides = {}) {
   return {
@@ -209,4 +213,70 @@ test('fetchLatestMerapiFromMagma validates token, parses response, and honors 42
       }),
     (err) => err instanceof MagmaUpstreamError && err.statusCode === 429 && err.retryAfterSeconds === 45
   )
+})
+
+test('fetchLatestMerapiFromMagma reports expired/invalid token explicitly on HTTP 401 and 403', async () => {
+  resetMagmaCacheForTesting()
+  const logs = []
+  setExternalLogLevelForTesting('debug')
+  setExternalLoggerSinkForTesting((_level, _line, entry) => {
+    logs.push(entry)
+  })
+
+  try {
+    await assert.rejects(
+      () =>
+        fetchLatestMerapiFromMagma({
+          baseUrl: 'https://vsi.esdm.go.id/data/api',
+          token: 'secret-expired-token-value',
+          fetchImpl: async () =>
+            new Response(JSON.stringify({ message: 'Unauthenticated.' }), {
+              status: 401,
+              headers: { 'Content-Type': 'application/json' }
+            }),
+          now: () => Date.UTC(2026, 11, 13)
+        }),
+      (err) =>
+        err instanceof MagmaUpstreamError &&
+        err.statusCode === 503 &&
+        err.message.includes('kedaluwarsa') &&
+        err.message.includes('npm run magma:gettoken')
+    )
+
+    resetMagmaCacheForTesting()
+    await assert.rejects(
+      () =>
+        fetchLatestMerapiFromMagma({
+          baseUrl: 'https://vsi.esdm.go.id/data/api',
+          token: 'secret-forbidden-token-value',
+          fetchImpl: async () =>
+            new Response(JSON.stringify({ message: 'Forbidden' }), {
+              status: 403,
+              headers: { 'Content-Type': 'application/json' }
+            }),
+          now: () => Date.UTC(2026, 11, 13) + 10_000
+        }),
+      (err) =>
+        err instanceof MagmaUpstreamError &&
+        err.statusCode === 503 &&
+        err.message.includes('HTTP 403')
+    )
+
+    const authLogs = logs.filter(
+      (entry) =>
+        entry.service === 'magma-var' &&
+        entry.event === 'http_error' &&
+        (entry.status === 401 || entry.status === 403)
+    )
+    assert.equal(authLogs.length, 2)
+    assert.equal(authLogs[0].status, 401)
+    assert.equal(authLogs[0].reason, 'expired_or_invalid_token')
+    assert.equal(authLogs[1].status, 403)
+    assert.equal(authLogs[1].reason, 'forbidden_token')
+    assert.equal(JSON.stringify(authLogs).includes('secret-expired-token-value'), false)
+  } finally {
+    setExternalLoggerSinkForTesting(null)
+    setExternalLogLevelForTesting(null)
+    resetMagmaCacheForTesting()
+  }
 })

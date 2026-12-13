@@ -17,9 +17,11 @@ import {
 
 export const AI_TIMEOUT_MS = 10_000
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
-const ALLOWED_REASONING_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high'])
+const LOW_REASONING_MODEL_PATTERN = /(?:^|[\/_-])(?:o1|o3|o4|deepseek-r1|r1)(?:$|[\/_-])/i
+const HYBRID_REASONING_MODEL_PATTERN =
+  /(?:deepseek|gemini-2\.5|gemini-3|gpt-5|qwen3|qwq|thinking|reasoner|claude-3\.7|claude-4|sonnet-4|opus-4)/i
 
-type AllowedReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high'
+export type DynamicReasoningEffort = 'none' | 'low'
 
 const SYSTEM_PROMPT = [
   'Anda adalah asisten penyederhana bahasa resmi vulkanologi menjadi bahasa Indonesia sehari-hari yang jelas untuk warga sekitar Gunung Merapi, termasuk penyandang Tuli dan netra.',
@@ -33,17 +35,22 @@ const SYSTEM_PROMPT = [
 ].join('\n')
 
 const MAX_EXPLANATION_CACHE_ENTRIES = 50
+const MAX_MODEL_CAPABILITY_ENTRIES = 50
+const MIN_RETRY_BUDGET_MS = 500
 const validatedExplanationCache = new Map<string, SimplifiedExplanation>()
+const inFlightSimplifications = new Map<string, Promise<SimplifiedExplanation>>()
+const modelReasoningEffortCache = new Map<string, DynamicReasoningEffort | null>()
 
 export function resetAiExplanationCacheForTesting(): void {
   validatedExplanationCache.clear()
+  inFlightSimplifications.clear()
+  modelReasoningEffortCache.clear()
 }
 
 export interface AiSimplifierConfig {
   baseUrl: string
   apiKey: string
   model: string
-  reasoningEffort?: string
 }
 
 export interface AiChatClient {
@@ -95,12 +102,79 @@ function isValidAiBaseUrl(rawUrl: string): boolean {
   }
 }
 
-export function normalizeReasoningEffort(raw?: string): AllowedReasoningEffort | undefined {
-  const cleaned = raw?.trim().toLowerCase()
-  if (!cleaned || !ALLOWED_REASONING_EFFORTS.has(cleaned)) {
+/** Infer the fastest reasoning_effort compatible with a model so completions stay under 10s. */
+export function inferInitialReasoningEffort(model: string): DynamicReasoningEffort | undefined {
+  const cleaned = model.trim()
+  if (!cleaned) {
     return undefined
   }
-  return cleaned as AllowedReasoningEffort
+  if (LOW_REASONING_MODEL_PATTERN.test(cleaned)) {
+    return 'low'
+  }
+  if (HYBRID_REASONING_MODEL_PATTERN.test(cleaned)) {
+    return 'none'
+  }
+  return undefined
+}
+
+/** Detect HTTP 400/422 errors caused by unsupported reasoning_effort parameter or value. */
+export function classifyReasoningEffortRejection(
+  err: unknown
+): 'param_unsupported' | 'value_unsupported' | null {
+  if (!err || typeof err !== 'object') {
+    return null
+  }
+
+  const errObj = err as {
+    status?: unknown
+    message?: unknown
+    param?: unknown
+    error?: { message?: unknown; param?: unknown; code?: unknown } | null
+  }
+  const nestedError = errObj.error && typeof errObj.error === 'object' ? errObj.error : null
+  const status = typeof errObj.status === 'number' ? errObj.status : undefined
+
+  if (status !== 400 && status !== 422) {
+    return null
+  }
+
+  const parts = [
+    errObj.message,
+    errObj.param,
+    nestedError?.message,
+    nestedError?.param,
+    nestedError?.code
+  ]
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .join(' ')
+    .toLowerCase()
+
+  if (!/\breasoning(?:_effort)?\b/.test(parts)) {
+    return null
+  }
+
+  if (/\b(?:unknown|unrecognized|extra|not permitted|unexpected)\b/.test(parts)) {
+    return 'param_unsupported'
+  }
+
+  if (/\bnot supported\b/.test(parts) && !/\bvalue\b/.test(parts)) {
+    return 'param_unsupported'
+  }
+
+  return 'value_unsupported'
+}
+
+function setModelCapabilityCache(
+  capabilityKey: string,
+  effort: DynamicReasoningEffort | null
+): void {
+  if (modelReasoningEffortCache.size >= MAX_MODEL_CAPABILITY_ENTRIES) {
+    const oldestKey = modelReasoningEffortCache.keys().next().value
+    if (oldestKey) {
+      modelReasoningEffortCache.delete(oldestKey)
+    }
+  }
+  modelReasoningEffortCache.set(capabilityKey, effort)
 }
 
 export function isAiTimeoutError(err: unknown, depth = 0): boolean {
@@ -209,136 +283,219 @@ export async function simplifyMerapiReport(
     `- Catatan kegempaan:\n${official.technicalNarration.seismicity.map((item) => `  * ${item}`).join('\n')}`
   ].join('\n')
 
-  const reasoningEffort = normalizeReasoningEffort(config.reasoningEffort)
-  const requestBody: ChatCompletionCreateParamsNonStreaming = {
-    model,
-    temperature: 0.2,
-    max_tokens: 1500,
-    messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: technicalPrompt }
-    ],
-    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {})
+  const inFlightKey = `${cacheKey}|${baseUrl}|${model}`
+  const existingInFlight = inFlightSimplifications.get(inFlightKey)
+  if (existingInFlight) {
+    logExternalEvent({
+      level: 'debug',
+      service: 'ai',
+      event: 'inflight_dedup',
+      meta: { reportId: official.reportId }
+    })
+    return existingInFlight
   }
 
+  const capabilityKey = `${baseUrl}|${model}`
   const target = sanitizeUrlForLog(baseUrl)
   const timer = createExternalTimer()
+  const startedAtMs = Date.now()
 
-  try {
-    const completion = await client.chat.completions.create(requestBody, {
-      signal: AbortSignal.timeout(AI_TIMEOUT_MS)
-    })
-
-    const rawContent = completion.choices?.[0]?.message?.content ?? ''
-    const check = validateAiExplanation(rawContent, official)
-
-    if (!check.ok) {
-      logExternalEvent({
-        level: 'warn',
-        service: 'ai',
-        event: 'guardrail_rejected',
-        durationMs: timer.elapsedMs(),
-        meta: {
-          target,
-          model,
-          ...(reasoningEffort ? { reasoningEffort } : {}),
-          reportId: official.reportId,
-          reason: check.reason,
-          rawLength: rawContent.length,
-          rawPreview: truncateForLog(rawContent, 200)
-        }
-      })
-      return buildStaticFallbackExplanation(official, check.reason)
-    }
-
-    const guidance = check.guidancePoints
-      ? {
-          source: 'ai' as const,
-          notice: null,
-          points: check.guidancePoints
-        }
-      : buildOfficialGuidanceFallback()
-
-    if (!check.guidancePoints) {
-      logExternalEvent({
-        level: 'warn',
-        service: 'ai',
-        event: 'guardrail_guidance_rejected',
-        durationMs: timer.elapsedMs(),
-        meta: {
-          target,
-          model,
-          ...(reasoningEffort ? { reasoningEffort } : {}),
-          reportId: official.reportId,
-          reason: check.guidanceRejectedReason ?? 'Panduan AI gagal validasi fakta.',
-          rawLength: rawContent.length,
-          rawPreview: truncateForLog(rawContent, 200)
-        }
-      })
-    }
-
-    const validExplanation: SimplifiedExplanation = {
-      reportId: official.reportId,
-      source: 'ai',
-      fallbackReason: check.guidanceRejectedReason,
-      notice: null,
-      guidance,
-      points: check.observationPoints,
-      generatedAtIso: new Date().toISOString()
-    }
-
-    if (check.guidancePoints) {
-      if (validatedExplanationCache.size >= MAX_EXPLANATION_CACHE_ENTRIES) {
-        const oldestKey = validatedExplanationCache.keys().next().value
-        if (oldestKey) {
-          validatedExplanationCache.delete(oldestKey)
-        }
-      }
-      validatedExplanationCache.set(cacheKey, validExplanation)
-    }
-
-    logExternalEvent({
-      level: 'info',
-      service: 'ai',
-      event: 'simplify_success',
-      durationMs: timer.elapsedMs(),
-      meta: {
-        target,
-        model,
-        ...(reasoningEffort ? { reasoningEffort } : {}),
-        reportId: official.reportId,
-        guidanceSource: guidance.source,
-        guidancePointsCount: guidance.points.length,
-        pointsCount: check.observationPoints.length
-      }
-    })
-    return validExplanation
-  } catch (err) {
-    const timedOut = isAiTimeoutError(err)
-    const errObj = err as { status?: unknown } | null
-    const errStatus =
-      typeof errObj?.status === 'number' && Number.isFinite(errObj.status)
-        ? errObj.status
-        : undefined
-    logExternalEvent({
-      level: timedOut ? 'warn' : 'error',
-      service: 'ai',
-      event: timedOut ? 'timeout' : 'request_failed',
-      durationMs: timer.elapsedMs(),
-      ...(errStatus !== undefined ? { status: errStatus } : {}),
-      meta: {
-        target,
-        model,
-        ...(reasoningEffort ? { reasoningEffort } : {}),
-        reportId: official.reportId,
-        ...extractErrorDetails(err)
-      }
-    })
-    return buildStaticFallbackExplanation(
-      official,
-      timedOut
-        ? 'Layanan AI melebihi batas waktu 10 detik.'
-        : 'Layanan AI sementara tidak dapat dihubungi.'
+  const runSimplify = async (): Promise<SimplifiedExplanation> => {
+    let currentEffort: DynamicReasoningEffort | undefined = modelReasoningEffortCache.has(
+      capabilityKey
     )
+      ? (modelReasoningEffortCache.get(capabilityKey) ?? undefined)
+      : inferInitialReasoningEffort(model)
+
+    try {
+      let completion: Awaited<ReturnType<AiChatClient['chat']['completions']['create']>> | null =
+        null
+
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const remainingBudgetMs = AI_TIMEOUT_MS - (Date.now() - startedAtMs)
+        if (attempt > 0 && remainingBudgetMs <= MIN_RETRY_BUDGET_MS) {
+          break
+        }
+
+        const requestBody: ChatCompletionCreateParamsNonStreaming = {
+          model,
+          temperature: 0.2,
+          max_tokens: 1500,
+          messages: [
+            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'user', content: technicalPrompt }
+          ],
+          ...(currentEffort ? { reasoning_effort: currentEffort } : {})
+        }
+
+        try {
+          completion = await client.chat.completions.create(requestBody, {
+            signal: AbortSignal.timeout(Math.max(1, remainingBudgetMs))
+          })
+          setModelCapabilityCache(capabilityKey, currentEffort ?? null)
+          break
+        } catch (err) {
+          const rejection = classifyReasoningEffortRejection(err)
+          if (rejection === 'value_unsupported' && currentEffort === 'none') {
+            currentEffort = 'low'
+            setModelCapabilityCache(capabilityKey, 'low')
+            logExternalEvent({
+              level: 'debug',
+              service: 'ai',
+              event: 'reasoning_effort_fallback',
+              meta: {
+                target,
+                model,
+                reportId: official.reportId,
+                nextEffort: 'low'
+              }
+            })
+            continue
+          }
+
+          if (rejection && currentEffort !== undefined) {
+            currentEffort = undefined
+            setModelCapabilityCache(capabilityKey, null)
+            logExternalEvent({
+              level: 'debug',
+              service: 'ai',
+              event: 'reasoning_effort_fallback',
+              meta: {
+                target,
+                model,
+                reportId: official.reportId,
+                nextEffort: 'omitted'
+              }
+            })
+            continue
+          }
+
+          throw err
+        }
+      }
+
+      if (!completion) {
+        throw new OpenAI.APIConnectionTimeoutError()
+      }
+
+      const rawContent = completion.choices?.[0]?.message?.content ?? ''
+      const check = validateAiExplanation(rawContent, official)
+
+      if (!check.ok) {
+        logExternalEvent({
+          level: 'warn',
+          service: 'ai',
+          event: 'guardrail_rejected',
+          durationMs: timer.elapsedMs(),
+          meta: {
+            target,
+            model,
+            ...(currentEffort ? { reasoningEffort: currentEffort } : {}),
+            reportId: official.reportId,
+            reason: check.reason,
+            rawLength: rawContent.length,
+            rawPreview: truncateForLog(rawContent, 200)
+          }
+        })
+        return buildStaticFallbackExplanation(official, check.reason)
+      }
+
+      const guidance = check.guidancePoints
+        ? {
+            source: 'ai' as const,
+            notice: null,
+            points: check.guidancePoints
+          }
+        : buildOfficialGuidanceFallback()
+
+      if (!check.guidancePoints) {
+        logExternalEvent({
+          level: 'warn',
+          service: 'ai',
+          event: 'guardrail_guidance_rejected',
+          durationMs: timer.elapsedMs(),
+          meta: {
+            target,
+            model,
+            ...(currentEffort ? { reasoningEffort: currentEffort } : {}),
+            reportId: official.reportId,
+            reason: check.guidanceRejectedReason ?? 'Panduan AI gagal validasi fakta.',
+            rawLength: rawContent.length,
+            rawPreview: truncateForLog(rawContent, 200)
+          }
+        })
+      }
+
+      const validExplanation: SimplifiedExplanation = {
+        reportId: official.reportId,
+        source: 'ai',
+        fallbackReason: check.guidanceRejectedReason,
+        notice: null,
+        guidance,
+        points: check.observationPoints,
+        generatedAtIso: new Date().toISOString()
+      }
+
+      if (check.guidancePoints) {
+        if (validatedExplanationCache.size >= MAX_EXPLANATION_CACHE_ENTRIES) {
+          const oldestKey = validatedExplanationCache.keys().next().value
+          if (oldestKey) {
+            validatedExplanationCache.delete(oldestKey)
+          }
+        }
+        validatedExplanationCache.set(cacheKey, validExplanation)
+      }
+
+      logExternalEvent({
+        level: 'info',
+        service: 'ai',
+        event: 'simplify_success',
+        durationMs: timer.elapsedMs(),
+        meta: {
+          target,
+          model,
+          ...(currentEffort ? { reasoningEffort: currentEffort } : {}),
+          reportId: official.reportId,
+          guidanceSource: guidance.source,
+          guidancePointsCount: guidance.points.length,
+          pointsCount: check.observationPoints.length
+        }
+      })
+      return validExplanation
+    } catch (err) {
+      const timedOut = isAiTimeoutError(err)
+      const errObj = err as { status?: unknown } | null
+      const errStatus =
+        typeof errObj?.status === 'number' && Number.isFinite(errObj.status)
+          ? errObj.status
+          : undefined
+      logExternalEvent({
+        level: timedOut ? 'warn' : 'error',
+        service: 'ai',
+        event: timedOut ? 'timeout' : 'request_failed',
+        durationMs: timer.elapsedMs(),
+        ...(errStatus !== undefined ? { status: errStatus } : {}),
+        meta: {
+          target,
+          model,
+          ...(currentEffort ? { reasoningEffort: currentEffort } : {}),
+          reportId: official.reportId,
+          ...extractErrorDetails(err)
+        }
+      })
+      return buildStaticFallbackExplanation(
+        official,
+        timedOut
+          ? 'Layanan AI melebihi batas waktu 10 detik.'
+          : 'Layanan AI sementara tidak dapat dihubungi.'
+      )
+    }
   }
+
+  const inFlightPromise = runSimplify().finally(() => {
+    inFlightSimplifications.delete(inFlightKey)
+  })
+  inFlightSimplifications.set(inFlightKey, inFlightPromise)
+
+  return inFlightPromise
 }

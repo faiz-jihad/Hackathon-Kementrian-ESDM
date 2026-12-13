@@ -14,7 +14,7 @@ import {
 } from './useMerapiDb'
 
 const MIN_REFRESH_INTERVAL_MS = 3000
-const CLIENT_FETCH_TIMEOUT_MS = 12_000
+const CLIENT_FETCH_TIMEOUT_MS = 20_000
 const SERVER_REPORT_ID_PATTERN = /^MER-[0-9A-Za-z_-]{4,32}$/
 
 function sendConnectionTelemetry(origin: DataOrigin): void {
