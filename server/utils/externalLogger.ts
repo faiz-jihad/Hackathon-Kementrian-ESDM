@@ -2,6 +2,7 @@ export type ExternalLogLevel = 'debug' | 'info' | 'warn' | 'error'
 export type ExternalLogConfigLevel = ExternalLogLevel | 'silent'
 export type ExternalLogFormat = 'pretty' | 'json'
 export type ExternalServiceName =
+  | 'magma-auth'
   | 'magma-var'
   | 'magma-location'
   | 'magma-wms'

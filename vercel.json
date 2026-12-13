@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "refresh-magma-token": {
+      "schedule": "5 7 * * *",
+      "timezone": "Asia/Jakarta",
+      "path": "/api/internal/refresh-magma-token",
+      "requestMethod": "POST"
+    }
+  }
+}

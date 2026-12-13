@@ -2,6 +2,7 @@ import type { MerapiReportApiResponse } from '#shared/types/merapi'
 import { simplifyMerapiReport } from '../../utils/aiSimplifier'
 import { extractErrorDetails, logExternalEvent } from '../../utils/externalLogger'
 import { fetchLatestMerapiFromMagma, MagmaUpstreamError } from '../../utils/magma'
+import { clearInMemoryMagmaToken, resolveActiveMagmaToken } from '../../utils/magmaTokenStore'
 import { recordTelemetryEvent } from '../../utils/telemetry'
 
 const REPORT_ID_PATTERN = /^MER-[0-9A-Za-z_-]{4,32}$/
@@ -20,20 +21,32 @@ export default defineEventHandler(async (event): Promise<MerapiReportApiResponse
 
   const forceRefresh = query.force === '1' || query.force === 'true'
   const config = useRuntimeConfig(event)
+  const magmaBaseUrl =
+    process.env.MAGMA_API_BASE_URL ||
+    String(config.magmaApiBaseUrl || 'https://vsi.esdm.go.id/data/api')
 
   let official
   try {
+    const activeToken = await resolveActiveMagmaToken({
+      baseUrl: magmaBaseUrl,
+      appId: process.env.MAGMA_APP_ID || String(config.magmaAppId || ''),
+      secretKey: process.env.MAGMA_SECRET_KEY || String(config.magmaSecretKey || ''),
+      fallbackEnvToken: process.env.MAGMA_API_TOKEN || String(config.magmaApiToken || ''),
+      fallbackEnvExpiresAt:
+        process.env.MAGMA_API_TOKEN_EXPIRES_AT || String(config.magmaApiTokenExpiresAt || '')
+    })
+
     official = await fetchLatestMerapiFromMagma({
-      baseUrl:
-        process.env.MAGMA_API_BASE_URL ||
-        String(config.magmaApiBaseUrl || 'https://vsi.esdm.go.id/data/api'),
-      token: process.env.MAGMA_API_TOKEN || String(config.magmaApiToken || ''),
-      tokenExpiresAt:
-        process.env.MAGMA_API_TOKEN_EXPIRES_AT || String(config.magmaApiTokenExpiresAt || ''),
+      baseUrl: magmaBaseUrl,
+      token: activeToken.token,
+      tokenExpiresAt: activeToken.tokenExpiresAt,
       forceRefresh
     })
   } catch (err) {
     if (err instanceof MagmaUpstreamError) {
+      if (err.statusCode === 503) {
+        clearInMemoryMagmaToken()
+      }
       if (err.retryAfterSeconds) {
         setResponseHeader(event, 'Retry-After', String(err.retryAfterSeconds))
       }
