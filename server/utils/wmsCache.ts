@@ -64,15 +64,17 @@ function createConcurrencyLimiter(maxConcurrent: number) {
     async run<T>(fn: () => Promise<T>): Promise<T> {
       if (active >= maxConcurrent) {
         await new Promise<void>((resolve) => waiters.push(resolve))
+      } else {
+        active += 1
       }
-      active += 1
       try {
         return await fn()
       } finally {
-        active -= 1
         const next = waiters.shift()
         if (next) {
           next()
+        } else {
+          active -= 1
         }
       }
     }
@@ -158,6 +160,49 @@ function hasJpegSignature(bytes: Uint8Array): boolean {
   return hasSignature(bytes, JPEG_SIGNATURE)
 }
 
+function extractMediaType(rawContentType: string): string {
+  return (rawContentType.split(';', 1)[0] || '').trim().toLowerCase()
+}
+
+async function readBoundedBytes(response: Response, maxBytes: number): Promise<Uint8Array | null> {
+  if (!response.body) {
+    const buffer = new Uint8Array(await response.arrayBuffer())
+    return buffer.byteLength > maxBytes ? null : buffer
+  }
+
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let totalBytes = 0
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) {
+        break
+      }
+      if (!value || value.byteLength === 0) {
+        continue
+      }
+      totalBytes += value.byteLength
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {})
+        return null
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+
+  const merged = new Uint8Array(totalBytes)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return merged
+}
+
 function waitMs(delayMs: number): Promise<void> {
   if (delayMs <= 0) {
     return Promise.resolve()
@@ -209,6 +254,25 @@ export async function getWmsTile(options: {
     throw new Error('Koordinat tile WMS berada di luar wilayah grid Merapi (zoom 12).')
   }
 
+  let tileUrl: string
+  try {
+    tileUrl = buildWmsTileUrl(options.baseUrl, options.layer, options.x, options.y)
+  } catch (err) {
+    logExternalEvent({
+      level: 'warn',
+      service: 'magma-wms',
+      event: 'config_invalid',
+      meta: {
+        layer: options.layer,
+        x: options.x,
+        y: options.y,
+        ...extractErrorDetails(err)
+      }
+    })
+    throw err
+  }
+  const target = sanitizeUrlForLog(tileUrl)
+
   const now = options.now ?? (() => Date.now())
   const nowMs = now()
   const cacheKey = `${options.layer}:${WMS_ZOOM}:${options.x}:${options.y}`
@@ -243,15 +307,38 @@ export async function getWmsTile(options: {
   const maxRetries = Math.max(0, options.maxRetries ?? WMS_DEFAULT_MAX_RETRIES)
   const retryDelayMs = Math.max(0, options.retryDelayMs ?? WMS_DEFAULT_RETRY_DELAY_MS)
 
-  let tileUrl: string
-  try {
-    tileUrl = buildWmsTileUrl(options.baseUrl, options.layer, options.x, options.y)
-  } catch (err) {
+  const handleTransientFailure = (
+    err: unknown,
+    attempt: number,
+    canRetry: boolean,
+    durationMs: number
+  ): true => {
+    const isTimeout =
+      err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+    if (canRetry) {
+      logExternalEvent({
+        level: 'debug',
+        service: 'magma-wms',
+        event: 'retry_scheduled',
+        durationMs,
+        meta: {
+          target,
+          layer: options.layer,
+          x: options.x,
+          y: options.y,
+          attempt: attempt + 1,
+          reason: isTimeout ? 'timeout' : 'network_error'
+        }
+      })
+      return true
+    }
     logExternalEvent({
-      level: 'warn',
+      level: isTimeout ? 'warn' : 'error',
       service: 'magma-wms',
-      event: 'config_invalid',
+      event: isTimeout ? 'timeout' : 'network_error',
+      durationMs,
       meta: {
+        target,
         layer: options.layer,
         x: options.x,
         y: options.y,
@@ -260,78 +347,170 @@ export async function getWmsTile(options: {
     })
     throw err
   }
-  const target = sanitizeUrlForLog(tileUrl)
 
-  const promise = wmsLimiter
-    .run(async (): Promise<WmsTileResult> => {
-      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-        const canRetry = attempt < maxRetries
-        const timer = createExternalTimer()
-
-        let response: Response
-        try {
-          response = await fetchImpl(tileUrl, {
-            headers: { Accept: 'image/png' },
-            redirect: 'manual',
-            signal: AbortSignal.timeout(WMS_TIMEOUT_MS)
-          })
-        } catch (err) {
-          const isTimeout =
-            err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
-          if (canRetry) {
-            logExternalEvent({
-              level: 'debug',
-              service: 'magma-wms',
-              event: 'retry_scheduled',
-              durationMs: timer.elapsedMs(),
-              meta: {
-                target,
-                layer: options.layer,
-                x: options.x,
-                y: options.y,
-                attempt: attempt + 1,
-                reason: isTimeout ? 'timeout' : 'network_error'
-              }
+  const promise = (async (): Promise<WmsTileResult> => {
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      const canRetry = attempt < maxRetries
+      const outcome = await wmsLimiter.run(
+        async (): Promise<{ retry: true } | { retry: false; result: WmsTileResult }> => {
+          const timer = createExternalTimer()
+          let response: Response
+          try {
+            response = await fetchImpl(tileUrl, {
+              headers: { Accept: 'image/png' },
+              redirect: 'manual',
+              signal: AbortSignal.timeout(WMS_TIMEOUT_MS)
             })
-            await waitMs(retryDelayMs)
-            continue
+          } catch (err) {
+            handleTransientFailure(err, attempt, canRetry, timer.elapsedMs())
+            return { retry: true }
           }
-          logExternalEvent({
-            level: isTimeout ? 'warn' : 'error',
-            service: 'magma-wms',
-            event: isTimeout ? 'timeout' : 'network_error',
-            durationMs: timer.elapsedMs(),
-            meta: {
-              target,
-              layer: options.layer,
-              x: options.x,
-              y: options.y,
-              ...extractErrorDetails(err)
+
+          let bodyConsumed = false
+          try {
+            if (response.status >= 300 && response.status < 400) {
+              logExternalEvent({
+                level: 'warn',
+                service: 'magma-wms',
+                event: 'redirect_rejected',
+                status: response.status,
+                durationMs: timer.elapsedMs(),
+                meta: { target, layer: options.layer, x: options.x, y: options.y }
+              })
+              throw new Error('Layanan WMS mengembalikan redirect yang tidak diizinkan.')
             }
-          })
-          throw err
-        }
 
-        if (response.status >= 300 && response.status < 400) {
-          logExternalEvent({
-            level: 'warn',
-            service: 'magma-wms',
-            event: 'redirect_rejected',
-            status: response.status,
-            durationMs: timer.elapsedMs(),
-            meta: { target, layer: options.layer, x: options.x, y: options.y }
-          })
-          throw new Error('Layanan WMS mengembalikan redirect yang tidak diizinkan.')
-        }
+            if (!response.ok) {
+              if (response.status >= 500 && canRetry) {
+                await response.body?.cancel().catch(() => {})
+                bodyConsumed = true
+                logExternalEvent({
+                  level: 'debug',
+                  service: 'magma-wms',
+                  event: 'retry_scheduled',
+                  status: response.status,
+                  durationMs: timer.elapsedMs(),
+                  meta: {
+                    target,
+                    layer: options.layer,
+                    x: options.x,
+                    y: options.y,
+                    attempt: attempt + 1,
+                    reason: `http_${response.status}`
+                  }
+                })
+                return { retry: true }
+              }
 
-        if (!response.ok) {
-          const isTransientHttp = response.status === 429 || response.status >= 500
-          if (isTransientHttp && canRetry) {
-            await response.body?.cancel().catch(() => {})
+              const durationMs = timer.elapsedMs()
+              const contentType = response.headers.get('content-type')?.trim()
+              const responsePreview = await readResponsePreviewForLog(response)
+              logExternalEvent({
+                level: response.status >= 500 ? 'error' : 'warn',
+                service: 'magma-wms',
+                event: 'http_error',
+                status: response.status,
+                durationMs,
+                meta: {
+                  target,
+                  layer: options.layer,
+                  x: options.x,
+                  y: options.y,
+                  ...(contentType ? { contentType } : {}),
+                  ...(responsePreview ? { responsePreview } : {})
+                }
+              })
+              throw new Error(`Layanan WMS mengembalikan HTTP ${response.status}.`)
+            }
+
+            const rawContentType = response.headers.get('content-type') || ''
+            if (extractMediaType(rawContentType) !== 'image/png') {
+              logExternalEvent({
+                level: 'warn',
+                service: 'magma-wms',
+                event: 'invalid_content_type',
+                status: response.status,
+                durationMs: timer.elapsedMs(),
+                meta: {
+                  target,
+                  layer: options.layer,
+                  x: options.x,
+                  y: options.y,
+                  contentType: rawContentType.toLowerCase()
+                }
+              })
+              throw new Error('Respons WMS bukan berkas gambar PNG yang valid.')
+            }
+
+            const contentLengthRaw = response.headers.get('content-length')
+            if (contentLengthRaw !== null) {
+              const contentLength = Number(contentLengthRaw)
+              if (Number.isFinite(contentLength) && contentLength > MAX_WMS_TILE_BYTES) {
+                logExternalEvent({
+                  level: 'warn',
+                  service: 'magma-wms',
+                  event: 'size_limit_exceeded',
+                  status: response.status,
+                  durationMs: timer.elapsedMs(),
+                  meta: { target, layer: options.layer, x: options.x, y: options.y, contentLength }
+                })
+                throw new Error('Ukuran berkas tile WMS melebihi batas aman.')
+              }
+            }
+
+            bodyConsumed = true
+            let buffer: Uint8Array | null
+            try {
+              buffer = await readBoundedBytes(response, MAX_WMS_TILE_BYTES)
+            } catch (err) {
+              handleTransientFailure(err, attempt, canRetry, timer.elapsedMs())
+              return { retry: true }
+            }
+
+            if (!buffer) {
+              logExternalEvent({
+                level: 'warn',
+                service: 'magma-wms',
+                event: 'size_limit_exceeded',
+                status: response.status,
+                durationMs: timer.elapsedMs(),
+                meta: { target, layer: options.layer, x: options.x, y: options.y }
+              })
+              throw new Error('Ukuran berkas tile WMS melebihi batas aman.')
+            }
+
+            if (!hasPngSignature(buffer)) {
+              logExternalEvent({
+                level: 'warn',
+                service: 'magma-wms',
+                event: 'invalid_png_payload',
+                status: response.status,
+                durationMs: timer.elapsedMs(),
+                meta: {
+                  target,
+                  layer: options.layer,
+                  x: options.x,
+                  y: options.y,
+                  bytes: buffer.byteLength
+                }
+              })
+              throw new Error('Isi berkas tile WMS bukan gambar PNG yang valid.')
+            }
+
+            const completedMs = now()
+            const expiresAtMs = completedMs + WMS_CACHE_TTL_MS
+
+            tileCache.set(cacheKey, {
+              buffer,
+              contentType: 'image/png',
+              fetchedAtMs: completedMs,
+              expiresAtMs
+            })
+
             logExternalEvent({
-              level: 'debug',
+              level: 'info',
               service: 'magma-wms',
-              event: 'retry_scheduled',
+              event: 'tile_fetched',
               status: response.status,
               durationMs: timer.elapsedMs(),
               meta: {
@@ -339,135 +518,52 @@ export async function getWmsTile(options: {
                 layer: options.layer,
                 x: options.x,
                 y: options.y,
-                attempt: attempt + 1,
-                reason: `http_${response.status}`
+                bytes: buffer.byteLength
               }
             })
-            await waitMs(retryDelayMs)
-            continue
-          }
 
-          const durationMs = timer.elapsedMs()
-          const contentType = response.headers.get('content-type')?.trim()
-          const responsePreview = await readResponsePreviewForLog(response)
-          logExternalEvent({
-            level: response.status >= 500 ? 'error' : 'warn',
-            service: 'magma-wms',
-            event: 'http_error',
-            status: response.status,
-            durationMs,
-            meta: {
-              target,
-              layer: options.layer,
-              x: options.x,
-              y: options.y,
-              ...(contentType ? { contentType } : {}),
-              ...(responsePreview ? { responsePreview } : {})
+            return {
+              retry: false,
+              result: {
+                buffer,
+                contentType: 'image/png',
+                fetchedAtIso: new Date(completedMs).toISOString(),
+                expiresAtIso: new Date(expiresAtMs).toISOString(),
+                fromCache: false
+              }
             }
-          })
-          throw new Error(`Layanan WMS mengembalikan HTTP ${response.status}.`)
-        }
-
-        const contentType = (response.headers.get('content-type') || '').toLowerCase()
-        if (!contentType.startsWith('image/png')) {
-          logExternalEvent({
-            level: 'warn',
-            service: 'magma-wms',
-            event: 'invalid_content_type',
-            status: response.status,
-            durationMs: timer.elapsedMs(),
-            meta: { target, layer: options.layer, x: options.x, y: options.y, contentType }
-          })
-          throw new Error('Respons WMS bukan berkas gambar PNG yang valid.')
-        }
-
-        const contentLengthRaw = response.headers.get('content-length')
-        if (contentLengthRaw !== null) {
-          const contentLength = Number(contentLengthRaw)
-          if (Number.isFinite(contentLength) && contentLength > MAX_WMS_TILE_BYTES) {
-            logExternalEvent({
-              level: 'warn',
-              service: 'magma-wms',
-              event: 'size_limit_exceeded',
-              status: response.status,
-              durationMs: timer.elapsedMs(),
-              meta: { target, layer: options.layer, x: options.x, y: options.y, contentLength }
-            })
-            throw new Error('Ukuran berkas tile WMS melebihi batas aman.')
-          }
-        }
-
-        const arrayBuffer = await response.arrayBuffer()
-        const buffer = new Uint8Array(arrayBuffer)
-
-        if (buffer.byteLength > MAX_WMS_TILE_BYTES || !hasPngSignature(buffer)) {
-          logExternalEvent({
-            level: 'warn',
-            service: 'magma-wms',
-            event: 'invalid_png_payload',
-            status: response.status,
-            durationMs: timer.elapsedMs(),
-            meta: {
-              target,
-              layer: options.layer,
-              x: options.x,
-              y: options.y,
-              bytes: buffer.byteLength
+          } finally {
+            if (!bodyConsumed && !response.bodyUsed) {
+              await response.body?.cancel().catch(() => {})
             }
-          })
-          throw new Error('Isi berkas tile WMS bukan gambar PNG yang valid.')
-        }
-
-        const completedMs = now()
-        const expiresAtMs = completedMs + WMS_CACHE_TTL_MS
-
-        tileCache.set(cacheKey, {
-          buffer,
-          contentType: 'image/png',
-          fetchedAtMs: completedMs,
-          expiresAtMs
-        })
-
-        logExternalEvent({
-          level: 'info',
-          service: 'magma-wms',
-          event: 'tile_fetched',
-          status: response.status,
-          durationMs: timer.elapsedMs(),
-          meta: {
-            target,
-            layer: options.layer,
-            x: options.x,
-            y: options.y,
-            bytes: buffer.byteLength
           }
-        })
-
-        return {
-          buffer,
-          contentType: 'image/png',
-          fetchedAtIso: new Date(completedMs).toISOString(),
-          expiresAtIso: new Date(expiresAtMs).toISOString(),
-          fromCache: false
         }
+      )
+
+      if (outcome.retry) {
+        await waitMs(retryDelayMs)
+        continue
       }
+      return outcome.result
+    }
 
-      throw new Error('Gagal memuat tile WMS setelah percobaan ulang.')
-    })
-    .finally(() => {
+    throw new Error('Gagal memuat tile WMS setelah percobaan ulang.')
+  })().finally(() => {
+    if (inFlightTiles.get(cacheKey) === promise) {
       inFlightTiles.delete(cacheKey)
-    })
+    }
+  })
 
   inFlightTiles.set(cacheKey, promise)
   return promise
 }
 
 function normalizeBasemapContentType(rawContentType: string): 'image/png' | 'image/jpeg' | null {
-  const lower = rawContentType.toLowerCase().trim()
-  if (lower.startsWith('image/png')) {
+  const mediaType = extractMediaType(rawContentType)
+  if (mediaType === 'image/png') {
     return 'image/png'
   }
-  if (lower.startsWith('image/jpeg') || lower.startsWith('image/jpg')) {
+  if (mediaType === 'image/jpeg' || mediaType === 'image/jpg') {
     return 'image/jpeg'
   }
   return null
@@ -548,66 +644,76 @@ export async function getBasemapTile(options: {
             signal: AbortSignal.timeout(WMS_TIMEOUT_MS)
           })
 
-          if (response.status >= 300 && response.status < 400) {
-            throw new Error(`Provider ${provider} mengembalikan redirect HTTP ${response.status}.`)
-          }
+          let bodyConsumed = false
+          try {
+            if (response.status >= 300 && response.status < 400) {
+              throw new Error(`Provider ${provider} mengembalikan redirect HTTP ${response.status}.`)
+            }
 
-          if (!response.ok) {
-            await response.body?.cancel().catch(() => {})
-            throw new Error(`Provider ${provider} mengembalikan HTTP ${response.status}.`)
-          }
+            if (!response.ok) {
+              throw new Error(`Provider ${provider} mengembalikan HTTP ${response.status}.`)
+            }
 
-          const mimeType = normalizeBasemapContentType(response.headers.get('content-type') || '')
-          if (!mimeType) {
-            throw new Error(`Provider ${provider} mengembalikan tipe konten bukan gambar.`)
-          }
+            const mimeType = normalizeBasemapContentType(response.headers.get('content-type') || '')
+            if (!mimeType) {
+              throw new Error(`Provider ${provider} mengembalikan tipe konten bukan gambar.`)
+            }
 
-          const contentLengthRaw = response.headers.get('content-length')
-          if (contentLengthRaw !== null) {
-            const contentLength = Number(contentLengthRaw)
-            if (Number.isFinite(contentLength) && contentLength > MAX_WMS_TILE_BYTES) {
+            const contentLengthRaw = response.headers.get('content-length')
+            if (contentLengthRaw !== null) {
+              const contentLength = Number(contentLengthRaw)
+              if (Number.isFinite(contentLength) && contentLength > MAX_WMS_TILE_BYTES) {
+                throw new Error(`Ukuran tile peta dasar dari ${provider} melebihi batas aman.`)
+              }
+            }
+
+            bodyConsumed = true
+            const buffer = await readBoundedBytes(response, MAX_WMS_TILE_BYTES)
+            if (!buffer) {
               throw new Error(`Ukuran tile peta dasar dari ${provider} melebihi batas aman.`)
             }
-          }
-
-          const buffer = new Uint8Array(await response.arrayBuffer())
-          if (!hasValidBasemapImageBytes(buffer, mimeType)) {
-            throw new Error(`Berkas tile peta dasar dari ${provider} bukan gambar valid.`)
-          }
-
-          const completedMs = now()
-          const expiresAtMs = completedMs + WMS_CACHE_TTL_MS
-
-          basemapCache.set(cacheKey, {
-            buffer,
-            contentType: mimeType,
-            provider,
-            fetchedAtMs: completedMs,
-            expiresAtMs
-          })
-
-          logExternalEvent({
-            level: 'info',
-            service: 'map-basemap',
-            event: 'tile_fetched',
-            status: response.status,
-            durationMs: timer.elapsedMs(),
-            meta: {
-              target,
-              provider,
-              x: options.x,
-              y: options.y,
-              bytes: buffer.byteLength
+            if (!hasValidBasemapImageBytes(buffer, mimeType)) {
+              throw new Error(`Berkas tile peta dasar dari ${provider} bukan gambar valid.`)
             }
-          })
 
-          return {
-            buffer,
-            contentType: mimeType,
-            provider,
-            fetchedAtIso: new Date(completedMs).toISOString(),
-            expiresAtIso: new Date(expiresAtMs).toISOString(),
-            fromCache: false
+            const completedMs = now()
+            const expiresAtMs = completedMs + WMS_CACHE_TTL_MS
+
+            basemapCache.set(cacheKey, {
+              buffer,
+              contentType: mimeType,
+              provider,
+              fetchedAtMs: completedMs,
+              expiresAtMs
+            })
+
+            logExternalEvent({
+              level: 'info',
+              service: 'map-basemap',
+              event: 'tile_fetched',
+              status: response.status,
+              durationMs: timer.elapsedMs(),
+              meta: {
+                target,
+                provider,
+                x: options.x,
+                y: options.y,
+                bytes: buffer.byteLength
+              }
+            })
+
+            return {
+              buffer,
+              contentType: mimeType,
+              provider,
+              fetchedAtIso: new Date(completedMs).toISOString(),
+              expiresAtIso: new Date(expiresAtMs).toISOString(),
+              fromCache: false
+            }
+          } finally {
+            if (!bodyConsumed && !response.bodyUsed) {
+              await response.body?.cancel().catch(() => {})
+            }
           }
         } catch (err) {
           lastError = err instanceof Error ? err : new Error('Gagal memuat tile peta dasar.')
@@ -646,7 +752,9 @@ export async function getBasemapTile(options: {
       throw lastError
     })
     .finally(() => {
-      inFlightBasemapTiles.delete(cacheKey)
+      if (inFlightBasemapTiles.get(cacheKey) === promise) {
+        inFlightBasemapTiles.delete(cacheKey)
+      }
     })
 
   inFlightBasemapTiles.set(cacheKey, promise)

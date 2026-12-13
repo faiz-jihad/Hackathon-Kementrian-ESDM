@@ -23,7 +23,7 @@ import {
   fetchLatestMerapiFromMagma,
   resetMagmaCacheForTesting
 } from '../server/utils/magma.ts'
-import { getWmsTile, resetWmsCacheForTesting } from '../server/utils/wmsCache.ts'
+import { getBasemapTile, getWmsTile, resetWmsCacheForTesting } from '../server/utils/wmsCache.ts'
 
 test('externalLogger redacts sensitive keys, Bearer tokens, newlines, and circular objects', () => {
   const circular = { name: 'node' }
@@ -57,9 +57,9 @@ test('externalLogger redacts sensitive keys, Bearer tokens, newlines, and circul
 
 test('sanitizeUrlForLog removes sensitive query params and rejects invalid URLs', () => {
   const safe = sanitizeUrlForLog(
-    'https://vsi.esdm.go.id/data/api/login/stakeholder?app_id=uuid&appId=u2&access_token=abc&secret_key=shh&layers=pmbgi:ga_rek'
+    'https://vsi.esdm.go.id/data/api/login/stakeholder?app_id=uuid&appId=u2&access_token=abc&secret_key=shh&layers=pmbgi:KRB_GA_2023_KSP'
   )
-  assert.equal(safe, 'https://vsi.esdm.go.id/data/api/login/stakeholder?layers=pmbgi%3Aga_rek')
+  assert.equal(safe, 'https://vsi.esdm.go.id/data/api/login/stakeholder?layers=pmbgi%3AKRB_GA_2023_KSP')
   assert.equal(sanitizeUrlForLog('not a url'), '[invalid-url]')
 
   const prevLevel = process.env.LOG_LEVEL
@@ -594,21 +594,48 @@ test('MAGMA and WMS http_error logs include bounded responsePreview and contentT
       (err) => err && err.statusCode === 502
     )
 
+    let wmsAttempts = 0
     await assert.rejects(() =>
       getWmsTile({
         baseUrl: 'https://vsi.esdm.go.id/data/api',
         layer: 'pmbgi:KRB_GA_2023_KSP',
         x: 3304,
         y: 2133,
-        fetchImpl: async () =>
-          new Response('<ServiceException>Layer unknown</ServiceException>', {
+        retryDelayMs: 0,
+        fetchImpl: async () => {
+          wmsAttempts += 1
+          return new Response('<ServiceException>Layer unknown</ServiceException>', {
             status: 500,
             headers: { 'Content-Type': 'application/vnd.ogc.se_xml' }
           })
+        }
+      })
+    )
+    assert.equal(wmsAttempts, 2)
+
+    await getBasemapTile({
+      x: 3304,
+      y: 2133,
+      fetchImpl: async (url) => {
+        if (String(url).includes('tile.openstreetmap.org')) {
+          return new Response('Upstream down', { status: 503 })
+        }
+        return new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg' }
+        })
+      }
+    })
+
+    await assert.rejects(() =>
+      getBasemapTile({
+        x: 3305,
+        y: 2134,
+        fetchImpl: async () => new Response('Blocked', { status: 403 })
       })
     )
 
-    assert.equal(records.length, 3)
+    assert.equal(records.length, 5)
     assert.equal(records[0].parsed.service, 'magma-var')
     assert.equal(records[0].parsed.event, 'http_error')
     assert.equal(records[0].parsed.status, 401)
@@ -625,6 +652,16 @@ test('MAGMA and WMS http_error logs include bounded responsePreview and contentT
     assert.equal(records[2].parsed.status, 500)
     assert.equal(records[2].parsed.contentType, 'application/vnd.ogc.se_xml')
     assert.ok(String(records[2].parsed.responsePreview).includes('Layer unknown'))
+
+    assert.equal(records[3].parsed.service, 'map-basemap')
+    assert.equal(records[3].parsed.event, 'tile_fetched')
+    assert.equal(records[3].parsed.provider, 'esri')
+    assert.equal(records[3].parsed.status, 200)
+
+    assert.equal(records[4].parsed.service, 'map-basemap')
+    assert.equal(records[4].parsed.event, 'fetch_failed')
+    assert.equal(records[4].parsed.level, 'warn')
+    assert.equal(records[4].parsed.provider, 'esri')
   } finally {
     resetMagmaCacheForTesting()
     resetWmsCacheForTesting()
