@@ -74,6 +74,7 @@ export default defineNuxtConfig({
         const cssSourcemap = cssConfig.devSourcemap
         delete cssConfig.devSourcemap
         const existingSourcemap = viteConfig.dev?.sourcemap
+        // @ts-ignore
         viteConfig.dev = {
           ...viteConfig.dev,
           sourcemap:
