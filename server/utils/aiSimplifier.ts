@@ -17,9 +17,11 @@ import {
 
 export const AI_TIMEOUT_MS = 10_000
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
-const LOW_REASONING_MODEL_PATTERN = /(?:^|[\/_-])(?:o1|o3|o4|deepseek-r1|r1)(?:$|[\/_-])/i
+const LOW_REASONING_MODEL_PATTERN =
+  /(?:^|[\/_.:@-])(?:o1|o3|o4|deepseek-r1|deepseek-reasoner|r1|qwq)(?:$|[\/_.:@-])/i
 const HYBRID_REASONING_MODEL_PATTERN =
-  /(?:deepseek|gemini-2\.5|gemini-3|gpt-5|qwen3|qwq|thinking|reasoner|claude-3\.7|claude-4|sonnet-4|opus-4)/i
+  /(?:deepseek|gemini-2\.5|gemini-3|gpt-5|qwen-?3|thinking|reasoner|claude-3[.-]7|claude-4|sonnet-4|opus-4|haiku-4)/i
+const REASONING_PARAM_NAME_PATTERN = /^reasoning(?:[._]?effort)?$/i
 
 export type DynamicReasoningEffort = 'none' | 'low'
 
@@ -67,6 +69,7 @@ export interface AiChatClient {
 }
 
 export interface SimplifyOptions {
+  timeoutMs?: number
   onCacheHit?: () => void
   createClient?: (opts: {
     baseURL: string
@@ -129,7 +132,13 @@ export function classifyReasoningEffortRejection(
     status?: unknown
     message?: unknown
     param?: unknown
-    error?: { message?: unknown; param?: unknown; code?: unknown } | null
+    code?: unknown
+    error?: {
+      message?: unknown
+      param?: unknown
+      code?: unknown
+      metadata?: { raw?: unknown } | null
+    } | null
   }
   const nestedError = errObj.error && typeof errObj.error === 'object' ? errObj.error : null
   const status = typeof errObj.status === 'number' ? errObj.status : undefined
@@ -138,26 +147,71 @@ export function classifyReasoningEffortRejection(
     return null
   }
 
+  const explicitParam = [errObj.param, nestedError?.param].find(
+    (item): item is string => typeof item === 'string' && item.trim().length > 0
+  )
+  if (explicitParam && !REASONING_PARAM_NAME_PATTERN.test(explicitParam.trim())) {
+    return null
+  }
+
+  const rawMetadata =
+    nestedError?.metadata && typeof nestedError.metadata === 'object'
+      ? nestedError.metadata.raw
+      : undefined
+
   const parts = [
     errObj.message,
     errObj.param,
+    errObj.code,
     nestedError?.message,
     nestedError?.param,
-    nestedError?.code
+    nestedError?.code,
+    rawMetadata
   ]
     .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
     .join(' ')
     .toLowerCase()
 
-  if (!/\breasoning(?:_effort)?\b/.test(parts)) {
+  const mentionsReasoningParam =
+    (explicitParam && REASONING_PARAM_NAME_PATTERN.test(explicitParam.trim())) ||
+    /\breasoning(?:[._\s-]?effort|\s+param(?:eter)?)\b|\breasoningeffort\b/i.test(parts)
+  if (!mentionsReasoningParam) {
     return null
+  }
+
+  const normalizedCodes = [errObj.code, nestedError?.code]
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map((item) => item.trim().toLowerCase())
+
+  if (
+    normalizedCodes.includes('unsupported_value') ||
+    normalizedCodes.includes('invalid_enum_value') ||
+    /\b(?:unsupported_value|invalid_enum_value)\b/.test(parts)
+  ) {
+    return 'value_unsupported'
+  }
+  if (
+    normalizedCodes.includes('unsupported_parameter') ||
+    normalizedCodes.includes('unknown_parameter') ||
+    /\b(?:unsupported_parameter|unknown_parameter)\b/.test(parts)
+  ) {
+    return 'param_unsupported'
   }
 
   if (/\b(?:unknown|unrecognized|extra|not permitted|unexpected)\b/.test(parts)) {
     return 'param_unsupported'
   }
 
-  if (/\bnot supported\b/.test(parts) && !/\bvalue\b/.test(parts)) {
+  if (
+    /\b(?:value|enum|allowed|supported values|must be one of|expected)\b/.test(parts) ||
+    /(?:['"]?(?:none|low|medium|high|minimal)['"]?\s+(?:is\s+)?(?:not supported|unsupported|invalid)|(?:not supported|unsupported|invalid)\s+(?:value\s+)?['"]?(?:none|low|medium|high|minimal)['"]?)/.test(
+      parts
+    )
+  ) {
+    return 'value_unsupported'
+  }
+
+  if (/\b(?:not supported|unsupported)\b/.test(parts)) {
     return 'param_unsupported'
   }
 
@@ -168,7 +222,9 @@ function setModelCapabilityCache(
   capabilityKey: string,
   effort: DynamicReasoningEffort | null
 ): void {
-  if (modelReasoningEffortCache.size >= MAX_MODEL_CAPABILITY_ENTRIES) {
+  if (modelReasoningEffortCache.has(capabilityKey)) {
+    modelReasoningEffortCache.delete(capabilityKey)
+  } else if (modelReasoningEffortCache.size >= MAX_MODEL_CAPABILITY_ENTRIES) {
     const oldestKey = modelReasoningEffortCache.keys().next().value
     if (oldestKey) {
       modelReasoningEffortCache.delete(oldestKey)
@@ -255,17 +311,35 @@ export async function simplifyMerapiReport(
     return buildStaticFallbackExplanation(official, 'AI_BASE_URL tidak valid atau tidak aman.')
   }
 
+  const inFlightKey = `${cacheKey}|${baseUrl}|${model}`
+  const existingInFlight = inFlightSimplifications.get(inFlightKey)
+  if (existingInFlight) {
+    logExternalEvent({
+      level: 'debug',
+      service: 'ai',
+      event: 'inflight_dedup',
+      meta: { reportId: official.reportId }
+    })
+    return existingInFlight.then((result) => {
+      if (result.source === 'ai' && result.guidance.source === 'ai') {
+        options.onCacheHit?.()
+      }
+      return result
+    })
+  }
+
+  const effectiveTimeoutMs = Math.max(1, Math.min(AI_TIMEOUT_MS, options.timeoutMs ?? AI_TIMEOUT_MS))
   const client = options.createClient
     ? options.createClient({
         baseURL: baseUrl,
         apiKey,
-        timeout: AI_TIMEOUT_MS,
+        timeout: effectiveTimeoutMs,
         maxRetries: 0
       })
     : new OpenAI({
         baseURL: baseUrl,
         apiKey,
-        timeout: AI_TIMEOUT_MS,
+        timeout: effectiveTimeoutMs,
         maxRetries: 0
       })
 
@@ -283,18 +357,6 @@ export async function simplifyMerapiReport(
     `- Catatan kegempaan:\n${official.technicalNarration.seismicity.map((item) => `  * ${item}`).join('\n')}`
   ].join('\n')
 
-  const inFlightKey = `${cacheKey}|${baseUrl}|${model}`
-  const existingInFlight = inFlightSimplifications.get(inFlightKey)
-  if (existingInFlight) {
-    logExternalEvent({
-      level: 'debug',
-      service: 'ai',
-      event: 'inflight_dedup',
-      meta: { reportId: official.reportId }
-    })
-    return existingInFlight
-  }
-
   const capabilityKey = `${baseUrl}|${model}`
   const target = sanitizeUrlForLog(baseUrl)
   const timer = createExternalTimer()
@@ -306,13 +368,14 @@ export async function simplifyMerapiReport(
     )
       ? (modelReasoningEffortCache.get(capabilityKey) ?? undefined)
       : inferInitialReasoningEffort(model)
+    let lastAttemptSignal: AbortSignal | null = null
 
     try {
       let completion: Awaited<ReturnType<AiChatClient['chat']['completions']['create']>> | null =
         null
 
       for (let attempt = 0; attempt < 3; attempt += 1) {
-        const remainingBudgetMs = AI_TIMEOUT_MS - (Date.now() - startedAtMs)
+        const remainingBudgetMs = effectiveTimeoutMs - (Date.now() - startedAtMs)
         if (attempt > 0 && remainingBudgetMs <= MIN_RETRY_BUDGET_MS) {
           break
         }
@@ -329,8 +392,10 @@ export async function simplifyMerapiReport(
         }
 
         try {
+          const attemptSignal = AbortSignal.timeout(Math.max(1, remainingBudgetMs))
+          lastAttemptSignal = attemptSignal
           completion = await client.chat.completions.create(requestBody, {
-            signal: AbortSignal.timeout(Math.max(1, remainingBudgetMs))
+            signal: attemptSignal
           })
           setModelCapabilityCache(capabilityKey, currentEffort ?? null)
           break
@@ -437,7 +502,9 @@ export async function simplifyMerapiReport(
       }
 
       if (check.guidancePoints) {
-        if (validatedExplanationCache.size >= MAX_EXPLANATION_CACHE_ENTRIES) {
+        if (validatedExplanationCache.has(cacheKey)) {
+          validatedExplanationCache.delete(cacheKey)
+        } else if (validatedExplanationCache.size >= MAX_EXPLANATION_CACHE_ENTRIES) {
           const oldestKey = validatedExplanationCache.keys().next().value
           if (oldestKey) {
             validatedExplanationCache.delete(oldestKey)
@@ -463,7 +530,7 @@ export async function simplifyMerapiReport(
       })
       return validExplanation
     } catch (err) {
-      const timedOut = isAiTimeoutError(err)
+      const timedOut = isAiTimeoutError(err) || Boolean(lastAttemptSignal?.aborted)
       const errObj = err as { status?: unknown } | null
       const errStatus =
         typeof errObj?.status === 'number' && Number.isFinite(errObj.status)

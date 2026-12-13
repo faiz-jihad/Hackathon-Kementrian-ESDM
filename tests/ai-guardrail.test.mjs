@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { afterEach } from 'node:test'
 import OpenAI from 'openai'
 import { SIMULATION_MERAPI_BUNDLE } from '../shared/data/simulation.ts'
 import {
@@ -18,6 +18,10 @@ import {
 import { buildStaticFallbackExplanation } from '../server/utils/fallbackTemplates.ts'
 
 const officialSample = SIMULATION_MERAPI_BUNDLE.official
+
+afterEach(() => {
+  resetAiExplanationCacheForTesting()
+})
 
 function buildValidGuidancePoints() {
   return [
@@ -339,9 +343,16 @@ test('simplifyMerapiReport classifies timeouts, handles partial fallback without
   )
   assert.equal(isAiTimeoutError(new Error('Request timed out.')), true)
   assert.equal(inferInitialReasoningEffort('oc/deepseek-v4.1-flash-free'), 'none')
+  assert.equal(inferInitialReasoningEffort('deepseek/deepseek-r1:free'), 'low')
+  assert.equal(inferInitialReasoningEffort('openai/o3:nitro'), 'low')
+  assert.equal(inferInitialReasoningEffort('qwen/qwq-32b'), 'low')
+  assert.equal(inferInitialReasoningEffort('deepseek-reasoner'), 'low')
+  assert.equal(inferInitialReasoningEffort('claude-3-7-sonnet'), 'none')
   assert.equal(inferInitialReasoningEffort('o3-mini'), 'low')
   assert.equal(inferInitialReasoningEffort('deepseek-r1'), 'low')
   assert.equal(inferInitialReasoningEffort('gpt-4o-mini'), undefined)
+  assert.equal(inferInitialReasoningEffort(''), undefined)
+  assert.equal(inferInitialReasoningEffort('   '), undefined)
   assert.equal(
     classifyReasoningEffortRejection({
       status: 400,
@@ -693,16 +704,120 @@ test('simplifyMerapiReport invalidates cache when hazardPotential changes for sa
   assert.equal(updatedResult.guidance.points.length, 2)
 })
 
-test('simplifyMerapiReport deduplicates concurrent in-flight requests for identical reports', async () => {
+test('classifyReasoningEffortRejection distinguishes parameter, value, OpenRouter metadata, and unrelated 400/422 errors', () => {
+  assert.equal(classifyReasoningEffortRejection(null), null)
+  assert.equal(classifyReasoningEffortRejection('error'), null)
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 500,
+      message: "Invalid value 'none' for reasoning_effort"
+    }),
+    null
+  )
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 429,
+      message: 'Rate limit reached for reasoning_effort requests'
+    }),
+    null
+  )
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 400,
+      message: 'Invalid temperature'
+    }),
+    null
+  )
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 400,
+      param: 'temperature',
+      message: 'temperature is not supported for reasoning models'
+    }),
+    null
+  )
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 400,
+      message: 'Maximum context length exceeded including reasoning tokens'
+    }),
+    null
+  )
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 422,
+      error: {
+        param: 'reasoning_effort',
+        message: 'not supported'
+      }
+    }),
+    'param_unsupported'
+  )
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 400,
+      message: "Unknown field: 'reasoningEffort'"
+    }),
+    'param_unsupported'
+  )
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 400,
+      message: "Unsupported parameter: 'reasoning_effort'",
+      error: { code: 'unsupported_parameter' }
+    }),
+    'param_unsupported'
+  )
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 400,
+      message: "reasoning_effort 'none' is not supported for this model",
+      param: 'reasoning_effort',
+      error: { code: 'unsupported_value' }
+    }),
+    'value_unsupported'
+  )
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 400,
+      message: "Value 'none' for reasoning_effort is not supported"
+    }),
+    'value_unsupported'
+  )
+  assert.equal(
+    classifyReasoningEffortRejection({
+      status: 400,
+      error: {
+        message: 'Provider returned error',
+        code: 400,
+        metadata: {
+          raw: JSON.stringify({
+            error: {
+              message: "Invalid value 'none' for reasoning_effort",
+              code: 'unsupported_value'
+            }
+          })
+        }
+      }
+    }),
+    'value_unsupported'
+  )
+})
+
+test('simplifyMerapiReport deduplicates concurrent in-flight requests, triggers onCacheHit on full success, and cleans up after fallback', async () => {
   resetAiExplanationCacheForTesting()
   let calls = 0
+  let releaseGate = null
+  const gate = new Promise((resolve) => {
+    releaseGate = resolve
+  })
 
   const clientFactory = () => ({
     chat: {
       completions: {
         create: async () => {
           calls += 1
-          await new Promise((resolve) => setTimeout(resolve, 25))
+          await gate
           return {
             choices: [
               {
@@ -726,18 +841,100 @@ test('simplifyMerapiReport deduplicates concurrent in-flight requests for identi
     model: 'test-model'
   }
 
-  const [first, second] = await Promise.all([
-    simplifyMerapiReport(officialSample, config, { createClient: clientFactory }),
-    simplifyMerapiReport(officialSample, config, { createClient: clientFactory })
-  ])
+  let firstHits = 0
+  let secondHits = 0
+  const p1 = simplifyMerapiReport(officialSample, config, {
+    createClient: clientFactory,
+    onCacheHit: () => {
+      firstHits += 1
+    }
+  })
+  const p2 = simplifyMerapiReport(officialSample, config, {
+    createClient: clientFactory,
+    onCacheHit: () => {
+      secondHits += 1
+    }
+  })
+  releaseGate()
 
+  const [first, second] = await Promise.all([p1, p2])
   assert.equal(calls, 1)
+  assert.equal(firstHits, 0)
+  assert.equal(secondHits, 1)
   assert.equal(first.source, 'ai')
   assert.equal(second.source, 'ai')
   assert.deepEqual(first, second)
+
+  // Failed/fallback wave must clean up inFlightSimplifications so the next request retries AI.
+  resetAiExplanationCacheForTesting()
+  let failCalls = 0
+  let releaseFailGate = null
+  const failGate = new Promise((resolve) => {
+    releaseFailGate = resolve
+  })
+  let failHits = 0
+
+  const failingClient = () => ({
+    chat: {
+      completions: {
+        create: async () => {
+          failCalls += 1
+          await failGate
+          throw Object.assign(new Error('Upstream error'), { status: 500 })
+        }
+      }
+    }
+  })
+
+  const f1 = simplifyMerapiReport(officialSample, config, {
+    createClient: failingClient,
+    onCacheHit: () => {
+      failHits += 1
+    }
+  })
+  const f2 = simplifyMerapiReport(officialSample, config, {
+    createClient: failingClient,
+    onCacheHit: () => {
+      failHits += 1
+    }
+  })
+  releaseFailGate()
+
+  const [resF1, resF2] = await Promise.all([f1, f2])
+  assert.equal(failCalls, 1)
+  assert.equal(failHits, 0)
+  assert.equal(resF1.source, 'fallback-template')
+  assert.equal(resF2.source, 'fallback-template')
+
+  const recovered = await simplifyMerapiReport(officialSample, config, {
+    createClient: () => ({
+      chat: {
+        completions: {
+          create: async () => {
+            failCalls += 1
+            return {
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      guidance: buildValidGuidancePoints(),
+                      observations: buildValidObservationPoints()
+                    })
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    })
+  })
+  assert.equal(failCalls, 2)
+  assert.equal(recovered.source, 'ai')
+  assert.equal(recovered.guidance.source, 'ai')
 })
 
-test('simplifyMerapiReport dynamically adapts and caches reasoning_effort on provider rejection', async () => {
+test('simplifyMerapiReport dynamically adapts reasoning_effort across 3-step downgrades, non-retryable errors, aborted signals, and bounded cache', async () => {
   resetAiExplanationCacheForTesting()
   const validPayload = JSON.stringify({
     guidance: buildValidGuidancePoints(),
@@ -782,16 +979,17 @@ test('simplifyMerapiReport dynamically adapts and caches reasoning_effort on pro
   assert.equal(secondHybrid.source, 'ai')
   assert.deepEqual(hybridEfforts, ['none', 'low', 'low'])
 
-  // Case 2: Provider rejects reasoning_effort parameter -> retries without it and caches omission.
-  const unsupportedEfforts = []
-  const unsupportedClient = () => ({
+  // Case 2: 3-step downgrade ('none' -> 'low' -> omitted) when both values are rejected.
+  resetAiExplanationCacheForTesting()
+  const threeStepEfforts = []
+  const threeStepClient = () => ({
     chat: {
       completions: {
         create: async (body) => {
-          unsupportedEfforts.push(Object.hasOwn(body, 'reasoning_effort') ? body.reasoning_effort : 'omitted')
-          if (Object.hasOwn(body, 'reasoning_effort')) {
-            const err = new Error("Unknown parameter: 'reasoning_effort'")
-            err.status = 400
+          threeStepEfforts.push(Object.hasOwn(body, 'reasoning_effort') ? body.reasoning_effort : 'omitted')
+          if (body.reasoning_effort === 'none' || body.reasoning_effort === 'low') {
+            const err = new Error(`Value '${body.reasoning_effort}' is not supported for reasoning_effort`)
+            err.status = 422
             throw err
           }
           return { choices: [{ message: { content: validPayload } }] }
@@ -800,25 +998,249 @@ test('simplifyMerapiReport dynamically adapts and caches reasoning_effort on pro
     }
   })
 
-  const customConfig = {
+  const threeStepConfig = {
+    baseUrl: 'https://ai.example/v1',
+    apiKey: 'test-key',
+    model: 'deepseek-v3-thinking'
+  }
+
+  const firstThreeStep = await simplifyMerapiReport(officialSample, threeStepConfig, {
+    createClient: threeStepClient
+  })
+  assert.equal(firstThreeStep.source, 'ai')
+  assert.deepEqual(threeStepEfforts, ['none', 'low', 'omitted'])
+
+  const secondThreeStep = await simplifyMerapiReport(
+    { ...officialSample, reportId: 'MER-202612130601' },
+    threeStepConfig,
+    { createClient: threeStepClient }
+  )
+  assert.equal(secondThreeStep.source, 'ai')
+  assert.deepEqual(threeStepEfforts, ['none', 'low', 'omitted', 'omitted'])
+
+  // Case 3: Low-reasoning model ('low' -> omitted).
+  resetAiExplanationCacheForTesting()
+  const lowEfforts = []
+  const lowClient = () => ({
+    chat: {
+      completions: {
+        create: async (body) => {
+          lowEfforts.push(Object.hasOwn(body, 'reasoning_effort') ? body.reasoning_effort : 'omitted')
+          if (Object.hasOwn(body, 'reasoning_effort')) {
+            const err = new Error("Unsupported parameter: 'reasoning_effort'")
+            err.status = 400
+            throw err
+          }
+          return { choices: [{ message: { content: validPayload } }] }
+        }
+      }
+    }
+  })
+  const lowConfig = {
+    baseUrl: 'https://ai.example/v1',
+    apiKey: 'test-key',
+    model: 'o3-mini'
+  }
+  const lowResult = await simplifyMerapiReport(officialSample, lowConfig, {
+    createClient: lowClient
+  })
+  assert.equal(lowResult.source, 'ai')
+  assert.deepEqual(lowEfforts, ['low', 'omitted'])
+
+  // Case 4: Unrelated HTTP 400 / HTTP 500 does not retry or poison modelReasoningEffortCache.
+  resetAiExplanationCacheForTesting()
+  const nonRetryCalls = []
+  const nonRetryConfig = {
     baseUrl: 'https://ai.example/v1',
     apiKey: 'test-key',
     model: 'gpt-5-custom'
   }
+  const unrelatedFail = await simplifyMerapiReport(officialSample, nonRetryConfig, {
+    createClient: () => ({
+      chat: {
+        completions: {
+          create: async (body) => {
+            nonRetryCalls.push(body.reasoning_effort)
+            const err = new Error('temperature is not supported for reasoning models')
+            err.status = 400
+            err.param = 'temperature'
+            throw err
+          }
+        }
+      }
+    })
+  })
+  assert.equal(unrelatedFail.source, 'fallback-template')
+  assert.deepEqual(nonRetryCalls, ['none'])
 
-  const firstCustom = await simplifyMerapiReport(
-    { ...officialSample, reportId: 'MER-202612130601' },
-    customConfig,
-    { createClient: unsupportedClient }
-  )
-  assert.equal(firstCustom.source, 'ai')
-  assert.deepEqual(unsupportedEfforts, ['none', 'omitted'])
+  const afterUnrelatedFail = await simplifyMerapiReport(officialSample, nonRetryConfig, {
+    createClient: () => ({
+      chat: {
+        completions: {
+          create: async (body) => {
+            nonRetryCalls.push(body.reasoning_effort)
+            return { choices: [{ message: { content: validPayload } }] }
+          }
+        }
+      }
+    })
+  })
+  assert.equal(afterUnrelatedFail.source, 'ai')
+  assert.deepEqual(nonRetryCalls, ['none', 'none'])
 
-  const secondCustom = await simplifyMerapiReport(
-    { ...officialSample, reportId: 'MER-202612130602' },
-    customConfig,
-    { createClient: unsupportedClient }
+  // Case 5: APIUserAbortError caused by our attempt timeout signal is classified as timeout.
+  resetAiExplanationCacheForTesting()
+  const abortedTimeoutResult = await simplifyMerapiReport(officialSample, nonRetryConfig, {
+    timeoutMs: 30,
+    createClient: () => ({
+      chat: {
+        completions: {
+          create: (_body, requestOptions) =>
+            new Promise((_resolve, reject) => {
+              const signal = requestOptions?.signal
+              if (signal?.aborted) {
+                reject(new OpenAI.APIUserAbortError({ message: 'Request was aborted.' }))
+                return
+              }
+              signal?.addEventListener(
+                'abort',
+                () => reject(new OpenAI.APIUserAbortError({ message: 'Request was aborted.' })),
+                { once: true }
+              )
+            })
+        }
+      }
+    })
+  })
+  assert.equal(abortedTimeoutResult.source, 'fallback-template')
+  assert.equal(abortedTimeoutResult.fallbackReason, 'Layanan AI melebihi batas waktu 10 detik.')
+
+  // Case 6: Bounded modelReasoningEffortCache (50 entries) evicts oldest only when inserting new keys.
+  resetAiExplanationCacheForTesting()
+  let evictedModelAttempts = 0
+  let keptModelAttempts = 0
+
+  await simplifyMerapiReport(
+    { ...officialSample, reportId: 'MER-CACHE-M1' },
+    { baseUrl: 'https://ai.example/v1', apiKey: 'k', model: 'deepseek-cap-1' },
+    {
+      createClient: () => ({
+        chat: {
+          completions: {
+            create: async (body) => {
+              evictedModelAttempts += 1
+              if (body.reasoning_effort === 'none') {
+                const err = new Error("Invalid value 'none' for reasoning_effort")
+                err.status = 400
+                throw err
+              }
+              return { choices: [{ message: { content: validPayload } }] }
+            }
+          }
+        }
+      })
+    }
   )
-  assert.equal(secondCustom.source, 'ai')
-  assert.deepEqual(unsupportedEfforts, ['none', 'omitted', 'omitted'])
+  assert.equal(evictedModelAttempts, 2)
+
+  for (let i = 2; i <= 50; i += 1) {
+    await simplifyMerapiReport(
+      { ...officialSample, reportId: `MER-CACHE-M${i}` },
+      { baseUrl: 'https://ai.example/v1', apiKey: 'k', model: `deepseek-cap-${i}` },
+      {
+        createClient: () => ({
+          chat: {
+            completions: {
+              create: async (body) => {
+                if (i === 3 && body.reasoning_effort === 'none') {
+                  const err = new Error("Invalid value 'none' for reasoning_effort")
+                  err.status = 400
+                  throw err
+                }
+                return { choices: [{ message: { content: validPayload } }] }
+              }
+            }
+          }
+        })
+      }
+    )
+  }
+
+  // Re-inserting an existing key ('deepseek-cap-2') at capacity 50 must not evict 'deepseek-cap-1'.
+  await simplifyMerapiReport(
+    { ...officialSample, reportId: 'MER-CACHE-REFRESH-2' },
+    { baseUrl: 'https://ai.example/v1', apiKey: 'k', model: 'deepseek-cap-2' },
+    {
+      createClient: () => ({
+        chat: {
+          completions: {
+            create: async (body) => {
+              keptModelAttempts += 1
+              assert.equal(body.reasoning_effort, 'none')
+              return { choices: [{ message: { content: validPayload } }] }
+            }
+          }
+        }
+      })
+    }
+  )
+  assert.equal(keptModelAttempts, 1)
+
+  // 'deepseek-cap-1' should still be cached at 'low' (1 call instead of 2) after refreshing 'deepseek-cap-2'.
+  await simplifyMerapiReport(
+    { ...officialSample, reportId: 'MER-CACHE-CHECK-1' },
+    { baseUrl: 'https://ai.example/v1', apiKey: 'k', model: 'deepseek-cap-1' },
+    {
+      createClient: () => ({
+        chat: {
+          completions: {
+            create: async (body) => {
+              evictedModelAttempts += 1
+              assert.equal(body.reasoning_effort, 'low')
+              return { choices: [{ message: { content: validPayload } }] }
+            }
+          }
+        }
+      })
+    }
+  )
+  assert.equal(evictedModelAttempts, 3)
+
+  // Adding a 51st distinct model ('deepseek-cap-51') evicts the LRU entry ('deepseek-cap-3', since 1 & 2 were refreshed).
+  let cap3Reprobed = 0
+  await simplifyMerapiReport(
+    { ...officialSample, reportId: 'MER-CACHE-M51' },
+    { baseUrl: 'https://ai.example/v1', apiKey: 'k', model: 'deepseek-cap-51' },
+    {
+      createClient: () => ({
+        chat: {
+          completions: {
+            create: async () => ({ choices: [{ message: { content: validPayload } }] })
+          }
+        }
+      })
+    }
+  )
+  await simplifyMerapiReport(
+    { ...officialSample, reportId: 'MER-CACHE-CHECK-3' },
+    { baseUrl: 'https://ai.example/v1', apiKey: 'k', model: 'deepseek-cap-3' },
+    {
+      createClient: () => ({
+        chat: {
+          completions: {
+            create: async (body) => {
+              cap3Reprobed += 1
+              if (body.reasoning_effort === 'none') {
+                const err = new Error("Invalid value 'none' for reasoning_effort")
+                err.status = 400
+                throw err
+              }
+              return { choices: [{ message: { content: validPayload } }] }
+            }
+          }
+        }
+      })
+    }
+  )
+  assert.equal(cap3Reprobed, 2)
 })

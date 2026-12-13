@@ -201,6 +201,9 @@ test('MAGMA, AI, and WMS integrations emit structured external logs without leak
       assert.ok(!rec.serialized.includes(secretAiKey))
     }
   } finally {
+    resetMagmaCacheForTesting()
+    resetAiExplanationCacheForTesting()
+    resetWmsCacheForTesting()
     setExternalLogLevelForTesting(null)
     setExternalLoggerSinkForTesting(null)
   }
@@ -434,6 +437,7 @@ test('simplifyMerapiReport logs upstream error metadata and guardrail raw previe
     assert.equal(records[3].parsed.event, 'simplify_success')
     assert.equal(records[3].parsed.guidanceSource, 'official-fallback')
   } finally {
+    resetAiExplanationCacheForTesting()
     setExternalLogFormatForTesting(null)
     setExternalLogLevelForTesting(null)
     setExternalLoggerSinkForTesting(null)
@@ -575,6 +579,21 @@ test('MAGMA and WMS http_error logs include bounded responsePreview and contentT
       })
     )
 
+    resetMagmaCacheForTesting()
+    await assert.rejects(
+      () =>
+        fetchLatestMerapiFromMagma({
+          baseUrl: 'https://vsi.esdm.go.id/data/api',
+          token: 'tok-valid',
+          fetchImpl: async () =>
+            new Response('Upstream gateway error', {
+              status: 500,
+              headers: { 'Content-Type': 'text/plain' }
+            })
+        }),
+      (err) => err && err.statusCode === 502
+    )
+
     await assert.rejects(() =>
       getWmsTile({
         baseUrl: 'https://vsi.esdm.go.id/data/api',
@@ -589,18 +608,26 @@ test('MAGMA and WMS http_error logs include bounded responsePreview and contentT
       })
     )
 
-    assert.equal(records.length, 2)
+    assert.equal(records.length, 3)
     assert.equal(records[0].parsed.service, 'magma-var')
     assert.equal(records[0].parsed.event, 'http_error')
     assert.equal(records[0].parsed.status, 401)
     assert.ok(String(records[0].parsed.responsePreview).includes('Invalid token format'))
 
-    assert.equal(records[1].parsed.service, 'magma-wms')
+    assert.equal(records[1].parsed.service, 'magma-var')
     assert.equal(records[1].parsed.event, 'http_error')
+    assert.equal(records[1].parsed.level, 'error')
     assert.equal(records[1].parsed.status, 500)
-    assert.equal(records[1].parsed.contentType, 'application/vnd.ogc.se_xml')
-    assert.ok(String(records[1].parsed.responsePreview).includes('Layer unknown'))
+    assert.ok(String(records[1].parsed.responsePreview).includes('Upstream gateway error'))
+
+    assert.equal(records[2].parsed.service, 'magma-wms')
+    assert.equal(records[2].parsed.event, 'http_error')
+    assert.equal(records[2].parsed.status, 500)
+    assert.equal(records[2].parsed.contentType, 'application/vnd.ogc.se_xml')
+    assert.ok(String(records[2].parsed.responsePreview).includes('Layer unknown'))
   } finally {
+    resetMagmaCacheForTesting()
+    resetWmsCacheForTesting()
     setExternalLogFormatForTesting(null)
     setExternalLogLevelForTesting(null)
     setExternalLoggerSinkForTesting(null)

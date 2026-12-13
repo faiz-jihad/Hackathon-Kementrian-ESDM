@@ -447,29 +447,6 @@ async function fetchLocationHazardRemark(
       redirect: 'manual',
       signal: AbortSignal.timeout(Math.min(4000, timeoutMs))
     })
-    if (response.status === 401 || response.status === 403) {
-      const durationMs = timer.elapsedMs()
-      const responsePreview = await readResponsePreviewForLog(response)
-      logExternalEvent({
-        level: 'warn',
-        service: 'magma-var',
-        event: 'http_error',
-        status: response.status,
-        durationMs,
-        meta: {
-          target,
-          reason: response.status === 401 ? 'expired_or_invalid_token' : 'forbidden_token',
-          hint: 'Run `npm run magma:gettoken` to refresh MAGMA_API_TOKEN.',
-          ...(responsePreview ? { responsePreview } : {})
-        }
-      })
-      throw new MagmaUpstreamError(
-        response.status === 401
-          ? 'Token akses MAGMA API di server tidak valid atau sudah kedaluwarsa. Jalankan `npm run magma:gettoken` untuk memperbarui token.'
-          : 'Akses ke MAGMA API ditolak (HTTP 403). Periksa kredensial dan token MAGMA API di server.',
-        503
-      )
-    }
 
     if (!response.ok) {
       const durationMs = timer.elapsedMs()
@@ -556,10 +533,7 @@ export async function fetchLatestMerapiFromMagma(options: FetchMagmaOptions): Pr
         hint: 'Run `npm run magma:gettoken` to refresh MAGMA_API_TOKEN.'
       }
     })
-    throw new MagmaUpstreamError(
-      'Token akses MAGMA API di server sudah kedaluwarsa. Jalankan `npm run magma:gettoken` untuk memperbarui token.',
-      503
-    )
+    throw new MagmaUpstreamError('Token akses MAGMA API di server sudah kedaluwarsa.', 503)
   }
 
   const baseUrl = validateMagmaBaseUrl(options.baseUrl)
@@ -725,8 +699,8 @@ export async function fetchLatestMerapiFromMagma(options: FetchMagmaOptions): Pr
       })
       throw new MagmaUpstreamError(
         response.status === 401
-          ? 'Token akses MAGMA API di server tidak valid atau sudah kedaluwarsa. Jalankan `npm run magma:gettoken` untuk memperbarui token.'
-          : 'Akses ke MAGMA API ditolak (HTTP 403). Periksa kredensial dan token MAGMA API di server.',
+          ? 'Token akses MAGMA API di server tidak valid atau sudah kedaluwarsa.'
+          : 'Akses ke MAGMA API ditolak oleh server hulu (HTTP 403).',
         503
       )
     }

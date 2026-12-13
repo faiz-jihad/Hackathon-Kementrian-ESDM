@@ -215,7 +215,7 @@ test('fetchLatestMerapiFromMagma validates token, parses response, and honors 42
   )
 })
 
-test('fetchLatestMerapiFromMagma reports expired/invalid token explicitly on HTTP 401 and 403', async () => {
+test('fetchLatestMerapiFromMagma handles expired tokens, 401/403 var auth errors, and public location non-2xx gracefully', async () => {
   resetMagmaCacheForTesting()
   const logs = []
   setExternalLogLevelForTesting('debug')
@@ -224,6 +224,22 @@ test('fetchLatestMerapiFromMagma reports expired/invalid token explicitly on HTT
   })
 
   try {
+    await assert.rejects(
+      () =>
+        fetchLatestMerapiFromMagma({
+          baseUrl: 'https://vsi.esdm.go.id/data/api',
+          token: 'secret-locally-expired-token',
+          tokenExpiresAt: '2025-01-01',
+          now: () => Date.UTC(2026, 0, 1)
+        }),
+      (err) =>
+        err instanceof MagmaUpstreamError &&
+        err.statusCode === 503 &&
+        err.message.includes('kedaluwarsa') &&
+        !err.message.includes('npm run')
+    )
+
+    resetMagmaCacheForTesting()
     await assert.rejects(
       () =>
         fetchLatestMerapiFromMagma({
@@ -240,7 +256,7 @@ test('fetchLatestMerapiFromMagma reports expired/invalid token explicitly on HTT
         err instanceof MagmaUpstreamError &&
         err.statusCode === 503 &&
         err.message.includes('kedaluwarsa') &&
-        err.message.includes('npm run magma:gettoken')
+        !err.message.includes('npm run')
     )
 
     resetMagmaCacheForTesting()
@@ -259,8 +275,50 @@ test('fetchLatestMerapiFromMagma reports expired/invalid token explicitly on HTT
       (err) =>
         err instanceof MagmaUpstreamError &&
         err.statusCode === 503 &&
-        err.message.includes('HTTP 403')
+        err.message.includes('HTTP 403') &&
+        !err.message.includes('MAGMA API di server')
     )
+
+    // Public my-location endpoint returning 401/403 must degrade gracefully without logging magma-var auth errors.
+    for (const locStatus of [401, 403]) {
+      resetMagmaCacheForTesting()
+      const beforeCount = logs.length
+      const report = await fetchLatestMerapiFromMagma({
+        baseUrl: 'https://vsi.esdm.go.id/data/api',
+        token: 'tok-valid-for-var',
+        fetchImpl: async (url) => {
+          if (String(url).includes('/v2/volcano/var/MER')) {
+            return new Response(JSON.stringify({ data: [createSampleVarItem()] }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' }
+            })
+          }
+          return new Response(JSON.stringify({ message: `Location HTTP ${locStatus}` }), {
+            status: locStatus,
+            headers: { 'Content-Type': 'application/json' }
+          })
+        },
+        now: () => Date.UTC(2026, 11, 13) + 20_000 + locStatus
+      })
+      assert.equal(report.hazardPotential, EMPTY_OPTIONAL_TEXT)
+      const slice = logs.slice(beforeCount)
+      assert.equal(
+        slice.some((entry) => entry.service === 'magma-var' && entry.event === 'http_error'),
+        false
+      )
+      const locError = slice.find(
+        (entry) => entry.service === 'magma-location' && entry.event === 'fetch_http_error'
+      )
+      assert.ok(locError)
+      assert.equal(locError.status, locStatus)
+    }
+
+    const expiredLocalLog = logs.find(
+      (entry) => entry.service === 'magma-var' && entry.event === 'auth_invalid'
+    )
+    assert.ok(expiredLocalLog)
+    assert.equal(expiredLocalLog.reason, 'expired_token')
+    assert.ok(String(expiredLocalLog.hint).includes('npm run magma:gettoken'))
 
     const authLogs = logs.filter(
       (entry) =>
@@ -271,9 +329,17 @@ test('fetchLatestMerapiFromMagma reports expired/invalid token explicitly on HTT
     assert.equal(authLogs.length, 2)
     assert.equal(authLogs[0].status, 401)
     assert.equal(authLogs[0].reason, 'expired_or_invalid_token')
+    assert.ok(String(authLogs[0].hint).includes('npm run magma:gettoken'))
+    assert.ok(String(authLogs[0].responsePreview).includes('Unauthenticated'))
     assert.equal(authLogs[1].status, 403)
     assert.equal(authLogs[1].reason, 'forbidden_token')
-    assert.equal(JSON.stringify(authLogs).includes('secret-expired-token-value'), false)
+    assert.ok(String(authLogs[1].hint).includes('npm run magma:gettoken'))
+    assert.ok(String(authLogs[1].responsePreview).includes('Forbidden'))
+
+    const serializedLogs = JSON.stringify(logs)
+    assert.equal(serializedLogs.includes('secret-locally-expired-token'), false)
+    assert.equal(serializedLogs.includes('secret-expired-token-value'), false)
+    assert.equal(serializedLogs.includes('secret-forbidden-token-value'), false)
   } finally {
     setExternalLoggerSinkForTesting(null)
     setExternalLogLevelForTesting(null)
