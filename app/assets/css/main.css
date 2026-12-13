@@ -124,12 +124,6 @@ summary:focus-visible,
 .mode-choice-card {
   background-color: #ffffff;
   color: #111827;
-  transition: border-color 0.15s ease-in-out, background-color 0.15s ease-in-out;
-}
-
-.mode-choice-card:hover {
-  border-color: #0b3d91;
-  background-color: #eff6ff;
 }
 
 .mode-choice-card--active {
