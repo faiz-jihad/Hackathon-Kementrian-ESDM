@@ -14,7 +14,7 @@ const bannerConfig = computed<{ variant: string; icon: string; title: string; de
     return {
       variant: 'alert-success',
       icon: 'bi-wifi',
-      title: 'Online — Laporan Terbaru'
+      title: 'Online | Laporan Terbaru'
     }
   }
 
@@ -23,7 +23,7 @@ const bannerConfig = computed<{ variant: string; icon: string; title: string; de
       return {
         variant: 'alert-info',
         icon: 'bi-arrow-repeat',
-        title: 'Menampilkan Laporan Tersimpan — Memeriksa Pembaruan...'
+        title: 'Menampilkan Laporan Tersimpan | Memeriksa Pembaruan...'
       }
     }
 
@@ -32,14 +32,14 @@ const bannerConfig = computed<{ variant: string; icon: string; title: string; de
       icon: 'bi-hdd-fill',
       title: props.isOnline
         ? 'Menampilkan Laporan Tersimpan'
-        : 'Offline — Menampilkan Laporan Tersimpan'
+        : 'Offline | Menampilkan Laporan Tersimpan'
     }
   }
 
   return {
     variant: 'alert-info',
     icon: 'bi-info-square-fill',
-    title: 'Contoh Data — Bukan Laporan Asli',
+    title: 'Contoh Data | Bukan Laporan Asli',
     detail: props.isOnline
       ? 'Belum ada laporan tersimpan di perangkat ini. Tekan Perbarui Laporan beberapa saat lagi.'
       : 'Belum ada laporan tersimpan di perangkat ini. Sambungkan internet, lalu tekan Perbarui Laporan.'

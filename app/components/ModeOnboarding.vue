@@ -75,7 +75,6 @@ const emit = defineEmits<{
                 aria-describedby="desc-mode-tuli"
                 @click="emit('select', 'tuli')"
               >
-                <i class="bi bi-check2-circle me-2" aria-hidden="true" />
                 <span>Pilih Mode Tuli</span>
               </button>
             </article>
@@ -113,7 +112,6 @@ const emit = defineEmits<{
                 aria-describedby="desc-mode-netra"
                 @click="emit('select', 'netra')"
               >
-                <i class="bi bi-check2-circle me-2" aria-hidden="true" />
                 <span>Pilih Mode Netra</span>
               </button>
             </article>

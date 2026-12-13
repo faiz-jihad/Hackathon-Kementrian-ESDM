@@ -80,7 +80,7 @@ defineExpose({
     >
       <h1 id="heading-netra-utama" class="h2 fw-bold mb-0 d-flex flex-wrap align-items-center gap-2">
         <i class="bi" :class="statusIcon" aria-hidden="true" />
-        <span>{{ bundle.official.volcanoName }} — {{ bundle.official.activityStatusLabel }}</span>
+        <span>{{ bundle.official.volcanoName }} | {{ bundle.official.activityStatusLabel }}</span>
       </h1>
       <p class="status-hero-meta mb-0">
         Laporan resmi dari {{ bundle.official.sourceLabel }}. Waktu pembaruan: {{ bundle.official.reportTimeWib }}.

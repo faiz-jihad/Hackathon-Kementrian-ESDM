@@ -7,7 +7,7 @@ export default defineNuxtConfig({
       htmlAttrs: {
         lang: 'id'
       },
-      title: 'Inclusive Merapi Assistant — Informasi Gunung Merapi Aksesibel',
+      title: 'Inclusive Merapi Assistant | Informasi Gunung Merapi Aksesibel',
       meta: [
         {
           name: 'description',
