@@ -39,11 +39,8 @@ export default defineNuxtConfig({
   },
   runtimeConfig: {
     magmaApiBaseUrl: 'https://vsi.esdm.go.id/data/api',
-    magmaAppId: '',
-    magmaSecretKey: '',
     magmaApiToken: '',
     magmaApiTokenExpiresAt: '',
-    cronSecret: '',
     aiBaseUrl: '',
     aiApiKey: '',
     aiModel: ''
